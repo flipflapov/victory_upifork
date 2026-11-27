@@ -126,8 +126,9 @@ fn build() -> [u8; 32] {
             "VICTORY_MESH_OUTPUT_STRICT",
             "VICTORY_BVH_FENCES",
             "VICTORY_BVH_BOUNDS",
-            // Whether pixel programs declare the console's early depth test.
+            // Which pixel programs declare the console's early depth test.
             "VICTORY_EARLY_DEPTH",
+            "VICTORY_EARLY_DEPTH_FOR",
             // Whether the ray-tracing node test always misses.
             "VICTORY_RT_MISS",
         ] {
@@ -204,9 +205,12 @@ fn host_shader_as(container: &[u8], masked: bool) -> Result<HostShader, String> 
     let translate = |c: &[u8]| {
         // (hashed only here, on a miss)
         let refused = victory_shader::emit::paired_last_refused(&blake3::hash(c).to_hex());
+        let early = early_depth_named(c);
         let run = || {
-            victory_shader::emit::with_paired_last(refused, || {
-                victory_shader::emit::with_paired_first(paired, || victory_shader::emit::translate(c))
+            victory_shader::emit::with_early_depth_named(early, || {
+                victory_shader::emit::with_paired_last(refused, || {
+                    victory_shader::emit::with_paired_first(paired, || victory_shader::emit::translate(c))
+                })
             })
         };
         let result = if masked { victory_shader::emit::with_pixel_mask(run) } else { run() };
@@ -255,6 +259,15 @@ fn key_for(paired: bool, container: &[u8]) -> [u8; 32] {
         hash.update(b"VICTORY_WATER_TILE_SLOTS");
     }
     *hash.finalize().as_bytes()
+}
+
+/// Whether `container` is one of the programs named in `VICTORY_EARLY_DEPTH_FOR` (as in
+/// `VICTORY_WAVE_WIDE_FOR`): a pixel program among them that the console depth-tests before it
+/// runs declares that test on the host (`victory_shader::emit::with_early_depth_named`). None
+/// unless named.
+fn early_depth_named(container: &[u8]) -> bool {
+    victory_shader::emit::early_depth_names_any()
+        && victory_shader::emit::early_depth_named(&blake3::hash(container).to_hex())
 }
 
 /// The cache entry's converter: the build and the container in, the
