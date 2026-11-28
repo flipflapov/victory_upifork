@@ -537,6 +537,17 @@ fn next(screens_only: bool) -> Arc<Pending> {
     }
 }
 
+/// How many pipelines must wait for the workers to run level with the title's threads, not
+/// below them (`VICTORY_PIPELINE_RUSH`, default 100; 0: never).
+fn rush_from() -> u64 {
+    static FROM: OnceLock<u64> = OnceLock::new();
+    *FROM.get_or_init(|| match std::env::var("VICTORY_PIPELINE_RUSH").ok().and_then(|v| v.trim().parse().ok()) {
+        Some(0) => u64::MAX,
+        Some(n) => n,
+        None => 100,
+    })
+}
+
 /// How many workers make pipelines: `asked` (`VICTORY_PIPELINE_WORKERS`, 1 to
 /// 64), else two thirds of the logical processors, 2 to 16. They run below the
 /// title's own threads, and a cold cache queues hundreds at once.
@@ -575,14 +586,32 @@ fn workers() -> bool {
                     // and the streaming one, which is below normal itself
                     // (`VICTORY_PIPELINE_LOWEST=0`: level with it, as before).
                     let lowest = !screens_only && std::env::var_os("VICTORY_PIPELINE_LOWEST").is_none_or(|v| v != "0");
+                    let calm = {
+                        use windows::Win32::System::Threading::*;
+                        if lowest { THREAD_PRIORITY_LOWEST } else { THREAD_PRIORITY_BELOW_NORMAL }
+                    };
                     // SAFETY: a plain call on our own thread.
                     unsafe {
                         use windows::Win32::System::Threading::*;
-                        let priority = if lowest { THREAD_PRIORITY_LOWEST } else { THREAD_PRIORITY_BELOW_NORMAL };
-                        let _ = SetThreadPriority(GetCurrentThread(), priority);
+                        let _ = SetThreadPriority(GetCurrentThread(), calm);
                     }
+                    let mut rushing = false;
                     loop {
                         let p = next(screens_only);
+                        // A cold cache (a new translator): hundreds of pipelines wait and their
+                        // draws are dropped, the picture black. Below the title's threads the
+                        // workers made 2 to 5 a second in the world (run 2026-11-29 02:10, RTX
+                        // 3060, 6 cores: ~1,200 waiting after 3 minutes); at the loading screen
+                        // ~50. While more than `rush_from` wait they run level with the title.
+                        let rush = WAITING.load(Ordering::Relaxed) > rush_from();
+                        if rush != rushing {
+                            rushing = rush;
+                            // SAFETY: a plain call on our own thread.
+                            unsafe {
+                                use windows::Win32::System::Threading::*;
+                                let _ = SetThreadPriority(GetCurrentThread(), if rush { THREAD_PRIORITY_NORMAL } else { calm });
+                            }
+                        }
                         p.make();
                         if p.was_slow.load(Ordering::Relaxed) {
                             let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
