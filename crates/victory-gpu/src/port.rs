@@ -227,15 +227,22 @@ fn open_region(device: &ID3D12Device, at: u64, end: u64) -> Result<Region, (usiz
 
 /// Whether every page of `[at, at + len)` is committed.
 fn committed(at: usize, len: usize) -> bool {
+    let Some(end) = at.checked_add(len) else {
+        return false;
+    };
     let mut here = at;
-    while here < at + len {
+    while here < end {
         // SAFETY: plain data filled in by the query.
         let mut info: mem::MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
         // SAFETY: a valid out pointer of the right size.
         if unsafe { mem::VirtualQuery(here as *const _, &mut info, size_of_val(&info)) } == 0 || info.State != mem::MEM_COMMIT {
             return false;
         }
-        here = (info.BaseAddress as usize).saturating_add(info.RegionSize);
+        let next = (info.BaseAddress as usize).saturating_add(info.RegionSize);
+        if next <= here {
+            return false;
+        }
+        here = next;
     }
     true
 }
@@ -406,5 +413,11 @@ mod tests {
             mem::VirtualFree(hole.add(3 * K).cast(), 0, mem::MEM_RELEASE);
             windows_sys::Win32::Foundation::CloseHandle(section);
         }
+    }
+
+    #[test]
+    fn committed_rejects_overflowing_range() {
+        assert!(!committed(usize::MAX, 1));
+        assert!(!committed(usize::MAX - 8, 16));
     }
 }

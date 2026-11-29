@@ -1841,16 +1841,19 @@ fn readable(at: usize, len: usize, all: bool) -> (usize, usize) {
 fn committed_by_query(at: *const u8, len: usize) -> bool {
     use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEMORY_BASIC_INFORMATION, VirtualQuery};
     let mut p = at as usize;
-    let end = p + len;
+    let Some(end) = p.checked_add(len) else {
+        return false;
+    };
     while p < end {
         // SAFETY: plain data filled in by the query.
         let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
         // SAFETY: a valid out pointer of the right size.
         let n = unsafe { VirtualQuery(p as *const _, &mut info, size_of_val(&info)) };
-        if n == 0 || info.State != MEM_COMMIT {
+        let next = (info.BaseAddress as usize).saturating_add(info.RegionSize);
+        if n == 0 || info.State != MEM_COMMIT || next <= p {
             return false;
         }
-        p = info.BaseAddress as usize + info.RegionSize;
+        p = next;
     }
     true
 }
@@ -2390,5 +2393,11 @@ mod allocation_costs {
             timed("texture placed in 64 MB heaps", N, 1, &place);
             timed("texture placed in 64 MB heaps", N, 8, &place);
         }
+    }
+
+    #[test]
+    fn committed_by_query_rejects_overflowing_range() {
+        assert!(!super::committed_by_query(usize::MAX as *const u8, 1));
+        assert!(!super::committed_by_query((usize::MAX - 8) as *const u8, 16));
     }
 }
