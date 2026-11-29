@@ -358,6 +358,9 @@ pub fn title_memory_view(at: usize, len: usize, section: usize, offset: u64) {
 /// the views that touch it are forgotten (the runtime tells again those it
 /// maps anew).
 pub(crate) fn views_gone(at: usize, len: usize) {
+    if len == 0 {
+        return;
+    }
     let mut v = views_mut();
     if v.views.is_empty() {
         return;
@@ -1534,5 +1537,16 @@ pub(crate) mod tests {
             views_gone(view as usize, 3 * K64);
             mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE);
         }
+    }
+
+    #[test]
+    fn views_gone_ignores_empty_range() {
+        let view = 0x7_9000_0000usize;
+        title_memory_view(view, 2 * K64, 7, 0);
+        views_gone(view + K64, 0);
+        views_gone(view, 0);
+        assert!(views().views.contains_key(&view));
+        views_gone(view, 2 * K64);
+        assert!(!views().views.contains_key(&view));
     }
 }

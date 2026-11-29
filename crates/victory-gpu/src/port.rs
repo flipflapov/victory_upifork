@@ -250,6 +250,9 @@ fn bounds(regions: &[Region]) {
 /// The title maps other pages at `[at, at + len)`: the regions over it are
 /// forgotten (what is placed in them is let go by the caller).
 pub(crate) fn forget(at: usize, len: usize) {
+    if len == 0 {
+        return;
+    }
     let (at, end) = (at as u64, (at as u64).saturating_add(len as u64));
     if BOUNDS[1].load(Ordering::Relaxed) <= at || BOUNDS[0].load(Ordering::Relaxed) >= end {
         return;
@@ -263,6 +266,9 @@ pub(crate) fn forget(at: usize, len: usize) {
 
 /// Whether `[at, at + len)` touches ported memory (a quick look).
 fn touches(at: usize, len: usize) -> bool {
+    if len == 0 {
+        return false;
+    }
     let hi = BOUNDS[1].load(Ordering::Relaxed);
     hi != 0 && (at as u64) < hi && (at as u64).saturating_add(len as u64) > BOUNDS[0].load(Ordering::Relaxed)
 }
@@ -388,6 +394,9 @@ mod tests {
             assert_eq!(second.bias, 0);
             // The title's views may change under the heap.
             drop((placed, second));
+            assert!(!touches(base as usize + K, 0));
+            forget(base as usize + K, 0);
+            assert_eq!(REGIONS.lock().unwrap().len(), regions, "an empty range forgets nothing");
             forget(base as usize, 8 * K);
             for view in views {
                 assert!(mem::UnmapViewOfFile2(process, view, mem::MEM_PRESERVE_PLACEHOLDER) != 0, "the title's own view can be unmapped");

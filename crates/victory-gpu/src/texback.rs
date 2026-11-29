@@ -100,6 +100,9 @@ pub(crate) fn replaced(at: usize) {
 }
 
 pub(crate) fn remapped(at: usize, len: usize) {
+    if len == 0 {
+        return;
+    }
     let end = at.saturating_add(len);
     invalidate(|ticket| at < ticket.end && ticket.at < end);
 }
@@ -324,5 +327,14 @@ mod tests {
         released(93);
         assert!(!far.valid.load(Ordering::Acquire));
         assert!(track(94, 0x2000, 0x3000).valid.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn remapped_ignores_empty_range() {
+        let live = track(95, 0x8000, 0x9000);
+        remapped(0x8500, 0);
+        remapped(0x8000, 0);
+        assert!(live.valid.load(Ordering::Acquire));
+        released(95);
     }
 }
