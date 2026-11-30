@@ -22,6 +22,8 @@
 #             of 3 frames at 4 and at 5.5 minutes (logs\timeline-*.json and
 #             .txt: the chain of work and waits each frame came out of) and
 #             the memory lines by category
+#   -FullDetail  with -Turbo: the title's own graphics settings left as it
+#             wrote them (by default turbo writes a lighter set into them)
 #   -NoPrep   leaves the PC as it is (by default, while the game runs: the
 #             high performance power plan, Game DVR off, and programs in the
 #             background at below normal CPU and low memory priority with
@@ -30,7 +32,7 @@
 # A VICTORY_* variable set before this script runs wins over its setting.
 # Keep this file ASCII: Windows PowerShell 5.1 reads a script without a byte
 # order mark in the system code page.
-param([switch]$Turbo, [switch]$SeriesX, [switch]$Safe, [switch]$NoPrep, [switch]$Diag)
+param([switch]$Turbo, [switch]$SeriesX, [switch]$Safe, [switch]$NoPrep, [switch]$Diag, [switch]$FullDetail)
 $ErrorActionPreference = 'Stop'
 
 $here = $PSScriptRoot
@@ -244,6 +246,40 @@ foreach ($k in $settings.Keys) {
     if (!(Test-Path "Env:$k")) { Set-Item "Env:$k" $settings[$k] }
 }
 if (!$env:VICTORY_DATA_DIR) { $env:VICTORY_DATA_DIR = Join-Path $here 'state' }
+# Turbo: a lighter set of the title's own graphics settings (its settings.xml
+# in the data folder, which it rewrites with its console defaults when it exits
+# by itself), as ProjectLeonida/mandy writes it (LEONIDA_TITLE_GRAPHICS, from
+# Aki-Developer's aki-runtime, where on the Series S profile the card's wait
+# went from 50-69 ms a frame to about 10) and furrVIco's low-end preset: the
+# ray-traced shadows off (every ray is a miss here, so they only cost: the
+# title's raster shadows stand in), screen-space occlusion samples 0, motion
+# blur off, particle shadows off, shorter detail and grass distances, no
+# high-detail cars, the screen-space and height-map shadows off, no vsync of
+# the title's own. Only names already in the file are changed; the first file
+# is kept as settings.xml.original. -FullDetail leaves the file alone.
+if ($Turbo -and !$Safe -and !$FullDetail) {
+    $lighter = [ordered]@{
+        rtDynamicShadows = 'false'; rtLODLightShadows = 'false'; ssroSampleCount = '0'; motionBlur = 'false'
+        shadowParticleShadows = 'false'; grassLod = '0.400000'; lodScale = '0.750000'; vehicleHDCount = '0'
+        directionalScreenSpaceShadowQuality = '0.000000'; worldHeightShadowQuality = '0.000000'; vSync = '0'
+        treeTessellationEnabled = 'false'; volumetricsRaymarchResolutionUnclamped = 'false'
+    }
+    Get-ChildItem (Join-Path $env:VICTORY_DATA_DIR '*\storage\settings\settings.xml') -ErrorAction SilentlyContinue | ForEach-Object {
+        $file = $_.FullName
+        try {
+            $text = [IO.File]::ReadAllText($file)
+            $new = $text
+            foreach ($name in $lighter.Keys) {
+                $new = [regex]::Replace($new, "(<$name value=`")[^`"]*(`" */>)", "`${1}$($lighter[$name])`${2}")
+            }
+            if ($new -ne $text) {
+                if (!(Test-Path "$file.original")) { Copy-Item $file "$file.original" }
+                [IO.File]::WriteAllText($file, $new, (New-Object Text.UTF8Encoding $false))
+                Write-Host "The title's graphics settings: the lighter set written (-FullDetail: not; the first file is $file.original)."
+            }
+        } catch { Write-Warning "The title's graphics settings were not changed: $($_.Exception.Message)" }
+    }
+}
 if (!$env:VICTORY_CACHE_DIR) { $env:VICTORY_CACHE_DIR = Join-Path $here 'cache-coolfox' }
 $console = if ($SeriesX) { 'series-x' } else { 'series-s' }
 if ($Diag) {
