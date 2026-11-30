@@ -126,9 +126,9 @@ fn build() -> [u8; 32] {
             "VICTORY_MESH_OUTPUT_STRICT",
             "VICTORY_BVH_FENCES",
             "VICTORY_BVH_BOUNDS",
-            // Which pixel programs declare the console's early depth test.
-            "VICTORY_EARLY_DEPTH",
-            "VICTORY_EARLY_DEPTH_FOR",
+            // (Which pixel programs declare the console's early depth test: not here. Unset, the
+            // programs `VICTORY_EARLY_DEPTH_FOR` names take another key alone (`key_for`), and
+            // the others translate as before the flag; `VICTORY_EARLY_DEPTH` set joins below.)
             // Whether the ray-tracing node test always misses.
             "VICTORY_RT_MISS",
         ] {
@@ -137,6 +137,12 @@ fn build() -> [u8; 32] {
             if let Some(value) = std::env::var_os(name) {
                 bytes.extend_from_slice(value.as_encoded_bytes());
             }
+            bytes.push(0);
+        }
+        // `VICTORY_EARLY_DEPTH` set (`=0`, `=rule`, `=1`): every pixel program may change.
+        if let Some(value) = std::env::var_os("VICTORY_EARLY_DEPTH") {
+            bytes.extend_from_slice(b"VICTORY_EARLY_DEPTH=");
+            bytes.extend_from_slice(value.as_encoded_bytes());
             bytes.push(0);
         }
         // And which clean-up passes ran over the translated code.
@@ -246,11 +252,16 @@ fn paired_first(container: &[u8]) -> bool {
 /// named programs alone are translated again when the list changes.
 fn key_for(paired: bool, container: &[u8]) -> [u8; 32] {
     let rewritten = victory_shader::emit::host_form_named(container);
-    if !paired && !rewritten {
+    let early = early_depth_named(container);
+    if !paired && !rewritten && !early {
         return build();
     }
     let mut hash = blake3::Hasher::new();
     hash.update(&build());
+    if early {
+        // (named in `VICTORY_EARLY_DEPTH_FOR`: the early depth test declared)
+        hash.update(b"VICTORY_EARLY_DEPTH_FOR: early depth");
+    }
     if paired {
         hash.update(b"VICTORY_WAVE_PAIRED_FOR: the paired form first");
     }

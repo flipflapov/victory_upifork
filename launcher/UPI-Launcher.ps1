@@ -135,6 +135,12 @@ $settings = [ordered]@{
     # lights (their two draws took 25-265 ms of the card a frame where the
     # city is in view across water, runs of 2026-11-30) and what picks their
     # windows, and the trees' and plants' programs (shown and gone again).
+    # the glass prepass (PS_AlphaPrepass d16aa6328e7f5025) tests depth before it
+    # runs, as on the console: with the late test it wrote the glass's depth
+    # and motion over what stands in front of the pane (edsuuu/VI-BR-PORT
+    # b5d12f26, 34ceddaa; given to every program that asks, the picture broke
+    # there, so it is named). Only this program's cache entry changes.
+    VICTORY_EARLY_DEPTH_FOR     = 'd16aa6328e7f5025'
     VICTORY_SHADER_SAVE_NAMES   = 'DistantWindow,DistantLight,Tree,Foliage,Grass,Plant,Imposter'
     # the frame statistics line (fps, ms/frame) and the memory lines in the
     # log (VICTORY_BLOBS_LOG=1 adds the shaders that do not translate and
@@ -255,6 +261,14 @@ if ($Turbo -and !$Safe) {
     # clocks up only takes its share (mandy measured +2 ms a frame with it on
     # a busy card).
     $settings['VICTORY_CARD_AWAKE'] = '0'
+    # As edsuuu/VI-BR-PORT's play.ps1, whose Series S profile measured 27-30
+    # fps (RTX 4060 Ti, i7-13700K, 64 GB): the title's own upscaler, not
+    # FidelityFX (the same 2/3 scale inside, without FidelityFX's passes on
+    # the card); and the copies in the card's memory whose CPU side changed
+    # taken from a list, not looked for among ~3,700 thirty times a frame (5%
+    # of the submitting thread there).
+    $settings['VICTORY_UPSCALER'] = '6'
+    $settings['VICTORY_CARD_TOUCHED'] = '1'
     # The water's two tiled light programs (CS_TransmissionVolumetrics_Tiled
     # 5dc3b25986622949 and _LocalLights 6f225b641c5b0708) in the paired form,
     # wave-wide otherwise, with group barriers in six branches: one dispatch
