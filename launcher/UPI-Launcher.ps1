@@ -22,8 +22,9 @@
 #             of 3 frames at 4 and at 5.5 minutes (logs\timeline-*.json and
 #             .txt: the chain of work and waits each frame came out of) and
 #             the memory lines by category
-#   -FullDetail  with -Turbo: the title's own graphics settings left as it
-#             wrote them (by default turbo writes a lighter set into them)
+#   -Light    a lighter set of the title's own graphics settings written
+#             into them (shorter detail and grass distances and the rest;
+#             without it the file the title wrote first is put back)
 #   -NoPrep   leaves the PC as it is (by default, while the game runs: the
 #             high performance power plan, Game DVR off, and programs in the
 #             background at below normal CPU and low memory priority with
@@ -32,7 +33,7 @@
 # A VICTORY_* variable set before this script runs wins over its setting.
 # Keep this file ASCII: Windows PowerShell 5.1 reads a script without a byte
 # order mark in the system code page.
-param([switch]$Turbo, [switch]$SeriesX, [switch]$Safe, [switch]$NoPrep, [switch]$Diag, [switch]$FullDetail)
+param([switch]$Turbo, [switch]$SeriesX, [switch]$Safe, [switch]$NoPrep, [switch]$Diag, [switch]$Light)
 $ErrorActionPreference = 'Stop'
 
 $here = $PSScriptRoot
@@ -111,18 +112,16 @@ $settings = [ordered]@{
     # picture on camera turns (ProjectLeonida/mandy 504ea0e41, voidopcode/vilocity
     # a0aa988). Not part of the shader translation.
     VICTORY_LEAVE_OUT           = '51e19585b4753814,aaabcd7a8ec90db8,9f3ecb8d133084bf,2a00e6082220d9a5'
-    # Trees and objects drawn a frame and gone the next (run 2026-11-30 22:54):
-    # console wave64 compute programs (the trees' batch culling among them)
-    # took the forms with group barriers (deep skips, wave-wide branches) on
-    # the 32-lane card. Those the plain forms do not take try the paired form
-    # first, as trustno1-coder/VIctory-NVIDIA 05d1c5641 does with its folded
-    # one (foliage flickered there until it did). Part of the translation:
-    # set in every mode; the first start translates every shader again.
-    VICTORY_WAVE_PAIRED         = 'early'
-    # The water's two heavy draws (60-65 ms of the card a frame where water
-    # is in view) saved as the title gives them and as translated, into
-    # shaders-water beside the launcher, to be looked at: four files each.
-    VICTORY_SHADER_SAVE_ONLY    = '81749e9de9a48b7b,a09dcf112c9345a7,5661fc67ffeefd94,b611cae927f41d36'
+    # (Not VICTORY_WAVE_PAIRED=early, the paired form before the forms with
+    # group barriers for every program, after VIctory-NVIDIA 05d1c5641: in run
+    # 2026-12-01 00:14 white blocky haze covered much of the picture and the
+    # trees flickered all the same.)
+    # Shaders saved as the title gives them and as translated, into
+    # shaders-water beside the launcher, to be looked at: the distant windows'
+    # lights (their two draws took 25-265 ms of the card a frame where the
+    # city is in view across water, runs of 2026-11-30) and what picks their
+    # windows, and the trees' and plants' programs (shown and gone again).
+    VICTORY_SHADER_SAVE_NAMES   = 'DistantWindow,DistantLight,Tree,Foliage,Grass,Plant,Imposter'
     # the frame statistics line (fps, ms/frame) and the memory lines in the
     # log (VICTORY_BLOBS_LOG=1 adds the shaders that do not translate and
     # what the pipeline methods 0x1c8 and 0x218 are given, as base64)
@@ -281,8 +280,11 @@ if (!$env:VICTORY_SHADER_SAVE) { $env:VICTORY_SHADER_SAVE = Join-Path $here 'sha
 # blur off, particle shadows off, shorter detail and grass distances, no
 # high-detail cars, the screen-space and height-map shadows off, no vsync of
 # the title's own. Only names already in the file are changed; the first file
-# is kept as settings.xml.original. -FullDetail leaves the file alone.
-if ($Turbo -and !$Safe -and !$FullDetail) {
+# is kept as settings.xml.original. Asked for with -Light since run
+# 2026-11-30 22:54: trees and objects were shown and gone again from frame
+# to frame in the runs with it (the shorter detail distance moves the
+# changes of detail closer), and the draws a frame were no fewer.
+if ($Light) {
     $lighter = [ordered]@{
         rtDynamicShadows = 'false'; rtLODLightShadows = 'false'; ssroSampleCount = '0'; motionBlur = 'false'
         shadowParticleShadows = 'false'; grassLod = '0.400000'; lodScale = '0.750000'; vehicleHDCount = '0'
@@ -300,9 +302,19 @@ if ($Turbo -and !$Safe -and !$FullDetail) {
             if ($new -ne $text) {
                 if (!(Test-Path "$file.original")) { Copy-Item $file "$file.original" }
                 [IO.File]::WriteAllText($file, $new, (New-Object Text.UTF8Encoding $false))
-                Write-Host "The title's graphics settings: the lighter set written (-FullDetail: not; the first file is $file.original)."
+                Write-Host "The title's graphics settings: the lighter set written (-Light; the first file is $file.original)."
             }
         } catch { Write-Warning "The title's graphics settings were not changed: $($_.Exception.Message)" }
+    }
+} else {
+    # Without -Light: the file as the title wrote it first, once.
+    Get-ChildItem (Join-Path $env:VICTORY_DATA_DIR '*\storage\settings\settings.xml.original') -ErrorAction SilentlyContinue | ForEach-Object {
+        try {
+            $back = $_.FullName -replace '\.original$', ''
+            Copy-Item $_.FullName $back -Force
+            Remove-Item $_.FullName
+            Write-Host "The title's graphics settings: its own put back ($back)."
+        } catch { Write-Warning "The title's graphics settings were not put back: $($_.Exception.Message)" }
     }
 }
 if (!$env:VICTORY_CACHE_DIR) { $env:VICTORY_CACHE_DIR = Join-Path $here 'cache-coolfox' }

@@ -103,6 +103,33 @@ pub(crate) fn kept() -> [u64; 7] {
     ]
 }
 
+/// The program's entry name as the container holds it (`CS_Tree_BatchCull_…`,
+/// `PS_DistantWindowEmissivesDeferred_…`), for the log: the first run of
+/// printable bytes that starts with a program's kind (`CS_`, `PS_`...). Empty if
+/// there is none. (With the hash alone a costly pipeline of a run could not be
+/// told from the others: run 2026-11-30's "water" draws were the distant
+/// windows' lights.)
+fn program_name(container: &[u8]) -> &str {
+    let printable = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b':';
+    let mut i = 0;
+    while i + 3 < container.len() {
+        let c = &container[i..];
+        // (a program's kind and an underscore: not the signatures' `SV_` names)
+        let starts = matches!(&c[..3], b"CS_" | b"PS_" | b"VS_" | b"MS_" | b"AS_" | b"GS_" | b"HS_" | b"DS_")
+            && (i == 0 || !printable(container[i - 1]));
+        if starts {
+            let len = c.iter().take(120).take_while(|&&b| printable(b)).count();
+            if len >= 6 {
+                return std::str::from_utf8(&c[..len]).unwrap_or("");
+            }
+            i += len.max(1);
+        } else {
+            i += 1;
+        }
+    }
+    ""
+}
+
 /// The shared container for `bytes`.
 fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
     let full = blake3::hash(bytes);
@@ -168,8 +195,22 @@ impl Shader {
                         .filter(|h| !h.is_empty())
                         .collect()
                 });
+                // (`VICTORY_SHADER_SAVE_NAMES=<text>,...`: and those whose program's name holds one)
+                static NAMES: OnceLock<Vec<String>> = OnceLock::new();
+                let names = NAMES.get_or_init(|| {
+                    std::env::var("VICTORY_SHADER_SAVE_NAMES")
+                        .unwrap_or_default()
+                        .split(',')
+                        .map(|h| h.trim().to_owned())
+                        .filter(|h| !h.is_empty())
+                        .collect()
+                });
+                let named = || {
+                    let name = program_name(&self.container);
+                    only.iter().any(|h| self.hash.starts_with(h.as_str())) || names.iter().any(|n| name.contains(n.as_str()))
+                };
                 if let Some(dir) = std::env::var_os("VICTORY_SHADER_SAVE")
-                    && (only.is_empty() || only.iter().any(|h| self.hash.starts_with(h.as_str())))
+                    && ((only.is_empty() && names.is_empty()) || named())
                 {
                     let dir = std::path::PathBuf::from(dir);
                     let _ = std::fs::create_dir_all(&dir);
@@ -183,10 +224,12 @@ impl Shader {
                     KEPT[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     KEPT[3].fetch_add(t.host.dxil.len() as u64, std::sync::atomic::Ordering::Relaxed);
                 }
+                let name = program_name(&self.container);
                 match &done {
                     Ok(t) => tracing::info!(
                         stage = self.stage,
                         hash = %self.hash,
+                        name,
                         user_data = t.host.user_data.len(),
                         samplers = t.host.samplers.len(),
                         "shader translated"
@@ -195,6 +238,7 @@ impl Shader {
                         tracing::warn!(
                             stage = self.stage,
                             hash = %self.hash,
+                            name,
                             error = %e,
                             "shader does not translate; its pipelines' draws are dropped"
                         );
