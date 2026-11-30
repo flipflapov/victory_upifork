@@ -1730,3 +1730,12 @@ fn nv05d1_whole_wave_readlane_refusal() {
 
 #[path = "paired_tests.rs"]
 mod paired;
+
+/// `buffer_store_dword v<vdata>, v<vaddr_bytes>, s[8:11], 0 offen` (from edsuuu/VI-BR-PORT's
+/// tests, for the lane provenance tests above).
+fn buffer_store_uav(vdata: u8, vaddr_bytes: u8) -> [u32; 2] {
+    [
+        0x38u32 << 26 | 0x1Cu32 << 18 | 0x1000,
+        0x80u32 << 24 | 2u32 << 16 | (u32::from(vdata) << 8) | u32::from(vaddr_bytes),
+    ]
+}
