@@ -738,12 +738,6 @@ pub(crate) fn is_graphics(this: This) -> bool {
     !this.is_null() && pipeline(this).host.graphics.is_some()
 }
 
-/// The shader hashes of the title pipeline `this` (`a+b`), as logged.
-#[cfg(windows)]
-pub(crate) fn shader_hashes(this: This) -> String {
-    if this.is_null() { String::new() } else { make::hashes(&pipeline(this).host) }
-}
-
 /// The host pipeline of a title pipeline for a draw under the console's
 /// sample mask: its pixel shader discards the pixels the mask leaves out
 /// (`victory_shader::emit::with_pixel_mask`). `None` while it is being made

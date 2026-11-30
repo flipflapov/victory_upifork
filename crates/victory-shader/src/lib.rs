@@ -37,7 +37,11 @@ pub mod structure;
 /// unused image-query extents and inactive swizzle sources (DoubleGhosty/
 /// cool_fox), symbolic lane provenance in whole-wave sections (edsuuu/
 /// VI-BR-PORT, from VIctory-NVIDIA).
-pub const TRANSLATOR_VERSION: u32 = 4;
+/// 5: reads and writes through a raw twin add the bytes the twin begins before
+/// its view (bits 24..27 of the slot's stride word, ProjectLeonida/mandy
+/// 1bb188cf5): such twins were left null on NVIDIA, and the trees' culling
+/// read zeros through them.
+pub const TRANSLATOR_VERSION: u32 = 5;
 
 pub use dxbc::{Container, FourCC, Part};
 pub use dxil::{DxilProgram, ShaderKind, XboxExtras};
