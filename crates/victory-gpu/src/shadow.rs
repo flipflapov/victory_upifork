@@ -941,12 +941,13 @@ fn joined(mut ranges: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
 /// for 87 MB in run 102), and each had a pass of its own over its pieces,
 /// so a piece that held several ranges was hashed once for each.
 pub(crate) fn joined_piece_runs(mut runs: Vec<CardSpan>) -> Vec<CardSpan> {
-    runs.sort_unstable_by_key(|r| r.first);
+    runs.sort_unstable_by_key(|r| (r.first, r.from));
     let mut out: Vec<CardSpan> = Vec::new();
     for run in runs {
         match out.last_mut() {
             Some(last) if run.first <= last.first + last.pieces => {
                 last.pieces = last.pieces.max(run.first + run.pieces - last.first);
+                last.from = last.from.min(run.from);
                 last.to = last.to.max(run.to);
             }
             _ => out.push(run),
@@ -6268,6 +6269,15 @@ mod window_tests {
             assert!(start <= address && start + len >= end);
             assert!(start % g == 0 && len % g == 0);
         }
+    }
+
+    #[test]
+    fn joined_piece_runs_preserves_lowest_from_in_same_piece() {
+        let hi = super::CardSpan { from: 0x2000, to: 0x3000, first: 0, pieces: 1, skew: 0 };
+        let lo = super::CardSpan { from: 0x0100, to: 0x0500, first: 0, pieces: 1, skew: 0 };
+        let joined = super::joined_piece_runs(vec![hi, lo]);
+        assert_eq!(joined.len(), 1);
+        assert_eq!((joined[0].from, joined[0].to, joined[0].first, joined[0].pieces), (0x0100, 0x3000, 0, 1));
     }
 }
 

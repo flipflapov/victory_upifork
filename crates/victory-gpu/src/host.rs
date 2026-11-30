@@ -159,27 +159,42 @@ pub(crate) fn available_physical_ram() -> Option<u64> {
 /// be let go, in milliseconds, and how many bytes of them go at most (the
 /// longest idle first): none but those of ten minutes while what is in use
 /// of the card (`used`: without what our own blocks have free, with what is
-/// kept free for others) is under 88 % of its budget, else enough to come
-/// down to 85 %. `VICTORY_TEXTURE_KEEP=0`: [`vram_idle_ms`]' older rule,
-/// all that are idle; `=1`: that rule with its two longer times.
+/// kept free for others) leaves 12 % of its budget free, but no more than
+/// 2 GiB of it; else enough to come back to 15 % free, at most 3 GiB (5 s
+/// idle, 1.5 s once less than 5 %, at most 1 GiB, is left).
+/// `VICTORY_TEXTURE_KEEP=0`: [`vram_idle_ms`]' older rule, all that are
+/// idle; `=1`: that rule with its two longer times.
 ///
 /// (By those times everything idle for 2.5 s went from 75 % of the budget
 /// on: 61,000 of them in the first 300 s of session play-1125-0203, at 78 to
 /// 80 %, of which 13,000 were made and uploaded again.)
+///
+/// The shares alone (88, 95 and 85 % of the budget) were measured on cards of
+/// 16 GB and less, where they are what this keeps (a budget up to about
+/// 16.7 GiB). On an RTX 5090 the card sat at 88-89 % of a 30 GB budget, 3.5 GB
+/// of it free, and textures went after 5 s idle: 207,087 of them (49 GB) in 25
+/// minutes of driving, each made and uploaded again when the road came back to
+/// it, 50 to 70 ms of a 270 to 440 ms frame (#177).
 pub(crate) fn vram_keep(budget: u64, used: u64) -> (u64, u64) {
     const KEPT_MS: u64 = 600_000;
     const IDLE_MS: u64 = 5_000;
     const SHORT_MS: u64 = 1_500;
+    const GIB: u64 = 1 << 30;
     if budget == 0 {
         return (IDLE_MS, u64::MAX);
     }
-    let share = |percent: u64| budget / 100 * percent;
-    if used < share(88) {
+    // A share of the budget, but never more than `free` bytes below it.
+    let line = |percent: u64, free: u64| (budget / 100 * percent).max(budget.saturating_sub(free));
+    let keep_under = line(88, 2 * GIB);
+    let short_from = line(95, GIB);
+    // (Never above `keep_under`: both its share and its cap are lower.)
+    let down_to = line(85, 3 * GIB);
+    if used < keep_under {
         (KEPT_MS, u64::MAX)
-    } else if used < share(95) {
-        (IDLE_MS, used - share(85))
+    } else if used < short_from {
+        (IDLE_MS, used - down_to)
     } else {
-        (SHORT_MS, used - share(85))
+        (SHORT_MS, used - down_to)
     }
 }
 
@@ -363,6 +378,29 @@ pub(crate) fn resident(device: &ID3D12Device, object: &impl Interface) -> window
     }
     made
 }
+
+/// Memory the card touches every frame (render targets, depth, unordered
+/// access): kept on the card before other memory when the system has to
+/// move some to the PC's (`ID3D12Device1::SetResidencyPriority`, high).
+/// All memory was normal priority, so over budget (13.5 GB in use against a
+/// budget of 12.7-14 GB on a 16 GB card, the budget changing each frame) the
+/// system could move render targets as soon as textures. `VICTORY_RESIDENCY_PRIORITY=0`:
+/// not asked, as before. Counted ([`PRIORITIZED`]).
+pub(crate) fn keep_on_card(device: &ID3D12Device, object: &impl Interface) {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("VICTORY_RESIDENCY_PRIORITY").is_none_or(|v| v != "0")) {
+        return;
+    }
+    let (Ok(device), Ok(object)) = (device.cast::<ID3D12Device1>(), object.cast::<ID3D12Pageable>()) else {
+        return;
+    };
+    // SAFETY: a live resource of the device's; one object, one priority.
+    let set = unsafe { device.SetResidencyPriority(1, &Some(object), &D3D12_RESIDENCY_PRIORITY_HIGH) };
+    PRIORITIZED[usize::from(set.is_err())].fetch_add(1, Ordering::Relaxed);
+}
+
+/// Memory asked to stay on the card ([`keep_on_card`]), and asks refused.
+pub(crate) static PRIORITIZED: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 /// Times, microseconds and the longest of [`resident`].
 static RESIDENT: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
@@ -1474,6 +1512,41 @@ mod tests {
     }
 
     use super::*;
+
+    /// A render target asked to stay on the card is counted as asked, not
+    /// refused (on the WARP device, which takes the call).
+    #[test]
+    fn a_render_target_is_asked_to_stay_on_the_card() {
+        let Ok(adapter) = warp_adapter() else { return };
+        let mut device: Option<ID3D12Device> = None;
+        // SAFETY: a plain device on the software adapter.
+        if unsafe { D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_0, &mut device) }.is_err() {
+            return;
+        }
+        let device = device.unwrap();
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width: 64,
+            Height: 64,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM,
+            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            ..Default::default()
+        };
+        let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+        let mut target: Option<ID3D12Resource> = None;
+        // SAFETY: a plain committed texture of the device's.
+        unsafe {
+            device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_RENDER_TARGET, None, &mut target)
+        }
+        .unwrap();
+        let [asked, refused] = [0, 1].map(|i| PRIORITIZED[i].load(Ordering::Relaxed));
+        keep_on_card(&device, target.as_ref().unwrap());
+        assert_eq!(PRIORITIZED[0].load(Ordering::Relaxed), asked + 1);
+        assert_eq!(PRIORITIZED[1].load(Ordering::Relaxed), refused);
+    }
 
     #[test]
     fn warp_adapter_accepts_only_software() {
@@ -3210,6 +3283,10 @@ static QUEUE_ORDER: Mutex<u64> = Mutex::new(0);
 /// copies' pieces, microseconds of landing in all.
 static RELAY_STATS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
 
+/// Waits for landings given up with the line empty ([`relay_wait`]), since
+/// the start.
+static RELAY_IDLE_WAITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Of the line's things in order (a flight: the value signalled on the
 /// host's fence behind it; a write or a signal behind a flight: `None`):
 /// how many, from the front, can be landed when the card has reached
@@ -4103,6 +4180,17 @@ fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
         _ => "waiting for landings: another reason",
     });
     while !done(&line) {
+        // Nothing left to land: no landing would wake this again (a range
+        // still pending that no flight in the line holds). The caller
+        // falls back to its own settle.
+        if line.line.is_empty() && !line.settling {
+            static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            RELAY_IDLE_WAITS.fetch_add(1, Ordering::Relaxed);
+            if !SAID.swap(true, Ordering::Relaxed) {
+                tracing::warn!(why, "a wait for landings found the line empty and its wait not met; given up (counted in idle waits)");
+            }
+            break;
+        }
         line = LINE_LANDED.wait(line).unwrap_or_else(|e| e.into_inner());
     }
     drop(line);
@@ -4367,6 +4455,10 @@ fn late_line(frames: f64) {
             r[3] / 1000.0,
             r[4] / 1000.0,
         );
+        let idle = RELAY_IDLE_WAITS.load(Ordering::Relaxed);
+        if idle > 0 {
+            tracing::info!("waits for landings given up with nothing left to land: {idle} since the start");
+        }
         if send::own() {
             let t: Vec<f64> = send::STATS.iter().map(|r| r.swap(0, Ordering::Relaxed) as f64 / frames).collect();
             tracing::info!(
@@ -5545,11 +5637,26 @@ impl Host {
             fail(format_args!("no list, fence or event to fetch what shaders wrote to the card's memory (VICTORY_RELAY=1)"));
         };
         if f.buffer.as_ref().is_none_or(|b| b.2 < total) {
-            let size = total.next_multiple_of(16 << 20);
-            f.buffer = self.shared_buffer(size).map(|(buffer, data)| (buffer, data as usize, size));
+            // The old one, too small, is let go first: its memory may be
+            // what the new one needs (the last fetch on it was waited for).
+            f.buffer = None;
+            f.buffer = self.fetch_buffer(total);
         }
         let Some((buffer, data, _)) = f.buffer.clone() else {
-            fail(format_args!("no memory to fetch what shaders wrote to the card's memory ({total} bytes, VICTORY_RELAY=1)"));
+            if !crate::fetchmem::on() {
+                fail(format_args!("no memory to fetch what shaders wrote to the card's memory ({total} bytes, VICTORY_RELAY=1)"));
+            }
+            // Not fatal: the pieces stay as they
+            // were in title memory until a later fetch of them, and the sends
+            // so far are older than that fetch, as when there is nothing to
+            // fetch.
+            crate::fetchmem::skipped("relay", total, pieces.len());
+            let after = match f.queue.is_some() {
+                true => behind,
+                false => *QUEUE_ORDER.lock().unwrap_or_else(|e| e.into_inner()),
+            };
+            crate::shadow::relay_fetched(after);
+            return;
         };
         f.sent += 1;
         let ((allocator, list), fence, event, sent) = (f.list.clone(), f.fence.clone(), f.event, f.sent);
@@ -5863,11 +5970,18 @@ impl Host {
         let mut written = vec![0usize; plan.ranges.len()];
         if !pieces.is_empty() {
             if work.fetched.as_ref().is_none_or(|f| f.2 < total) {
-                let size = total.next_multiple_of(16 << 20);
-                work.fetched = self.shared_buffer(size).map(|(buffer, data)| (buffer, data as usize, size));
+                work.fetched = None;
+                work.fetched = self.fetch_buffer(total);
             }
             let Some((fetched, data, _)) = &work.fetched else {
-                fail(format_args!("no memory to fetch what shaders wrote to the card's memory ({total} bytes)"));
+                if !crate::fetchmem::on() {
+                    fail(format_args!("no memory to fetch what shaders wrote to the card's memory ({total} bytes)"));
+                }
+                // Not fatal: nothing is merged, and
+                // the pieces stay as they were in title memory until a later
+                // fetch of them.
+                crate::fetchmem::skipped("card back", total, pieces.len());
+                return;
             };
             let waiting = std::time::Instant::now();
             let (allocator, list) = &work.fetch;
@@ -9757,17 +9871,27 @@ impl Host {
             ..Default::default()
         };
         let mut buffer: Option<ID3D12Resource> = None;
-        // SAFETY: plain creation of a read-back buffer.
-        let made = unsafe {
-            self.device.CreateCommittedResource(
-                &heap,
-                D3D12_HEAP_FLAG_NONE,
-                &desc,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-                None,
-                &mut buffer,
-            )
+        let create = |buffer: &mut Option<ID3D12Resource>| {
+            // SAFETY: plain creation of a read-back buffer.
+            unsafe {
+                self.device.CreateCommittedResource(
+                    &heap,
+                    D3D12_HEAP_FLAG_NONE,
+                    &desc,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                    None,
+                    buffer,
+                )
+            }
         };
+        let mut made = create(&mut buffer);
+        if made.is_err() && crate::fetchmem::on() {
+            // A small buffer must not cost the title its life: one more try after a moment, while the card
+            // retires what it holds; the caller goes on without a read back.
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            buffer = None;
+            made = create(&mut buffer);
+        }
         match made {
             Ok(()) => buffer,
             Err(e) => {
@@ -10859,7 +10983,7 @@ impl Host {
             return;
         };
         tracing::info!(
-            "video memory as the system counts it, {}: the card's own: budget {} MB, in use {} MB, {} MB could still be reserved, {} MB reserved; the PC's shared with the card: budget {} MB, in use {} MB, {} MB could still be reserved, {} MB reserved (the layer reserves none)",
+            "video memory as the system counts it, {}: the card's own: budget {} MB, in use {} MB, {} MB could still be reserved, {} MB reserved; the PC's shared with the card: budget {} MB, in use {} MB, {} MB could still be reserved, {} MB reserved (the layer reserves none); {} render targets, depth and unordered textures asked to stay on the card ({} refused)",
             when,
             own[0] >> 20,
             own[1] >> 20,
@@ -10868,8 +10992,26 @@ impl Host {
             shared[0] >> 20,
             shared[1] >> 20,
             shared[2] >> 20,
-            shared[3] >> 20
+            shared[3] >> 20,
+            PRIORITIZED[0].load(Ordering::Relaxed),
+            PRIORITIZED[1].load(Ordering::Relaxed)
         );
+    }
+
+    /// A buffer to fetch `total` bytes into: the usual size (16 MiB steps)
+    /// while the PC has room, smaller ones when host memory pressure
+    /// is on or the system turns it down, and one more try of the
+    /// least after a moment (the card retires what it holds meanwhile).
+    /// `None` only when not even the least fits: the caller skips the fetch
+    /// (`crate::fetchmem::skipped`). The buffer, its mapping and its size.
+    fn fetch_buffer(&self, total: u64) -> Option<(ID3D12Resource, usize, u64)> {
+        crate::fetchmem::buffer(
+            total,
+            crate::residency::pressured(),
+            |size| self.shared_buffer(size),
+            || std::thread::sleep(std::time::Duration::from_millis(5)),
+        )
+        .map(|((buffer, data), size)| (buffer, data as usize, size))
     }
 
     /// A buffer in system memory that the CPU maps (write-back, so reading
@@ -12200,13 +12342,37 @@ mod batch {   // Batch::texture_due lives here; `mod tests` is already taken at 
     #[test]
     fn textures_are_kept_while_the_card_has_room() {
         use super::vram_keep;
-        let gib = 1 << 30;
-        assert_eq!(vram_keep(100 * gib, 87 * gib).0, 600_000);
+        let gib: u64 = 1 << 30;
+        // A 10 GiB budget: the shares, 88 % kept, then down to 85 %.
+        let budget = 10 * gib;
+        let pct = |p: u64| budget / 100 * p;
+        assert_eq!(vram_keep(budget, pct(87)).0, 600_000);
         // Past it: the longest idle ones, enough to come down to 85 %.
-        let (ms, bytes) = vram_keep(100 * gib, 90 * gib);
-        assert_eq!((ms, bytes), (5_000, 5 * gib));
-        assert_eq!(vram_keep(100 * gib, 120 * gib), (1_500, 35 * gib));
+        assert_eq!(vram_keep(budget, pct(90)), (5_000, pct(90) - pct(85)));
+        assert_eq!(vram_keep(budget, 12 * gib), (1_500, 12 * gib - pct(85)));
         assert_eq!(vram_keep(0, 7).0, 5_000);
+    }
+
+    /// On a large card the free space kept is capped in bytes (#177): an
+    /// RTX 5090's 30 GB budget with 26.8 GB in use keeps its textures, where
+    /// the shares alone let them go after 5 s.
+    #[test]
+    fn a_large_card_keeps_textures_with_a_few_gigabytes_free() {
+        use super::vram_keep;
+        let gib: u64 = 1 << 30;
+        let mib: u64 = 1 << 20;
+        let budget = 30_257 * mib;
+        assert_eq!(vram_keep(budget, 26_824 * mib).0, 600_000);
+        assert_eq!(vram_keep(budget, budget - 2 * gib - 1).0, 600_000);
+        // Under 2 GiB free: down to 3 GiB free.
+        assert_eq!(vram_keep(budget, budget - gib - gib / 2), (5_000, gib + gib / 2));
+        assert_eq!(vram_keep(budget, budget - gib / 2), (1_500, 2 * gib + gib / 2));
+        // Up to about 16.7 GiB the shares are smaller than the caps: as before.
+        let budget = 16 * gib;
+        let pct = |p: u64| budget / 100 * p;
+        assert_eq!(vram_keep(budget, pct(87)).0, 600_000);
+        assert_eq!(vram_keep(budget, pct(90)), (5_000, pct(90) - pct(85)));
+        assert_eq!(vram_keep(budget, pct(96)), (1_500, pct(96) - pct(85)));
     }
 
     #[test]

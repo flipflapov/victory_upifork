@@ -33,7 +33,11 @@ pub mod structure;
 /// console wave64 program in two host waves of 32 took the low dword's
 /// bits), `v_div_fixup` resolves zero and infinity operands before a NaN
 /// quotient (both from trustno1-coder/VIctory-NVIDIA).
-pub const TRANSLATOR_VERSION: u32 = 3;
+/// 4: RDNA2 backward lane permutes kept inside each 32-lane half, zeros for
+/// unused image-query extents and inactive swizzle sources (DoubleGhosty/
+/// cool_fox), symbolic lane provenance in whole-wave sections (edsuuu/
+/// VI-BR-PORT, from VIctory-NVIDIA).
+pub const TRANSLATOR_VERSION: u32 = 4;
 
 pub use dxbc::{Container, FourCC, Part};
 pub use dxil::{DxilProgram, ShaderKind, XboxExtras};

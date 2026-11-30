@@ -14,6 +14,136 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 const S_ENDPGM: u32 = 0xBF81_0000;
 
+/// Runs a compute shader on the hardware device and returns `uav_dwords` dwords
+/// from UAV 0 when the device supports the requested wave size.
+fn on_the_card_uav(
+    shader: &HostShader,
+    width: u32,
+    constants: [u32; 2],
+    uav_dwords: u32,
+) -> Option<Vec<u32>> {
+    let Ok(host) = Host::new(false) else {
+        eprintln!("No hardware device; skipped GPU readback");
+        return None;
+    };
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_FEATURE_D3D12_OPTIONS1, D3D12_FEATURE_DATA_D3D12_OPTIONS1,
+    };
+    let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();
+    // SAFETY: options is the output structure for D3D12_OPTIONS1.
+    unsafe {
+        host.device.CheckFeatureSupport(
+            D3D12_FEATURE_D3D12_OPTIONS1,
+            (&raw mut options).cast(),
+            size_of_val(&options) as u32,
+        ).expect("wave capabilities");
+    }
+    if !(options.WaveLaneCountMin..=options.WaveLaneCountMax).contains(&width) {
+        eprintln!("Hardware lacks wave{width}; skipped readback");
+        return None;
+    }
+    let (root, pso) = match host.compute_pipeline(shader) {
+        Ok(p) => p,
+        Err(e) => panic!("hardware pipeline refused: {e}"),
+    };
+    let mut ud = vec![0u32; shader.user_data_dwords().max(1) as usize];
+    for u in &shader.user_data {
+        if let (RootType::Constants, 0, d @ 0..=1) = (u.root, u.slot, u.dword) {
+            ud[u.index as usize] = constants[d as usize];
+        }
+    }
+    let out = host
+        .dispatch(
+            &root,
+            &pso,
+            &Dispatch {
+                roots: vec![(0, Root::Constants(ud))],
+                views: &[View::RawUav(uav_dwords)],
+                samplers: &[],
+                groups: [1, 1, 1],
+            },
+        )
+        .unwrap_or_else(|e| panic!("dispatch failed: {e}"));
+    eprintln!("Hardware wave{width} readback: {uav_dwords} dwords, inputs {constants:?}");
+    Some(out[0].clone())
+}
+
+/// Builds a wave64 compute program with `threads` threads in x:
+/// - `v1 = v0 + 1000` (each thread's payload)
+/// - `v2 = (v0 ^ s0) << 2` (source lane byte address)
+/// - `v3 = 0x5555_5555` (sentinel kept by guarded-off destination lanes)
+/// - Under `v0 < s1` (`guard`, or a `s_cbranch_execz` skip when `branch` is set):
+///   `ds_bpermute_b32 v3, v2, v1 offset:offset`
+/// - Every thread stores `v3` to `uav[v0]`.
+fn bpermute_program(threads: u32, offset: u16, branch: bool) -> NativeProgram {
+    let mut words = vec![
+        0x4A02_00FF,
+        1000, // v_add_nc_u32 v1, 1000, v0
+        0x3A04_0000, // v_xor_b32 v2, s0, v0
+        0x3404_0482, // v_lshlrev_b32 v2, 2, v2
+        0x7E06_02FF,
+        0x5555_5555, // v_mov_b32 v3, 0x5555_5555
+        0x7D88_0001, // v_cmp_gt_u32 vcc, s1, v0  (v0 < s1)
+        0xBE8C_246A, // s_and_saveexec_b64 s[12:13], vcc
+    ];
+    if branch {
+        words.push(0xBF88_0002); // s_cbranch_execz over the 2-dword ds_bpermute_b32
+    }
+    words.extend_from_slice(&[
+        0xDACC_0000 | u32::from(offset),
+        (3u32 << 24) | (1u32 << 8) | 2u32, // ds_bpermute_b32 v3, v2, v1 offset:offset
+        0xBEFE_040C, // s_mov_b64 exec, s[12:13]
+        0x3408_0082, // v_lshlrev_b32 v4, 2, v0  (byte offset = v0 * 4)
+        0x38 << 26 | 0x1C << 18 | 1 << 12,
+        0x80 << 24 | 2 << 16 | 3 << 8 | 4, // buffer_store_dword v3, v4, s[8:11], 0 offen
+    ]);
+    native_of(&words, true, threads)
+}
+
+fn expected_bpermute(threads: u32, offset: u16, xor_mask: u32, active_below: u32) -> Vec<u32> {
+    (0..threads)
+        .map(|t| {
+            if t >= active_below {
+                return 0x5555_5555;
+            }
+            let wave_off = t & !31;
+            let addr = (t ^ xor_mask).wrapping_shl(2).wrapping_add(u32::from(offset));
+            let src_lane = (addr >> 2) & 31;
+            let src_thread = wave_off + src_lane;
+            if src_thread < threads && src_thread < active_below {
+                src_thread + 1000
+            } else {
+                0
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn bpermute_reads_active_sources_within_each_half() {
+    let _one = super::valu_tests::ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    for (threads, offset, branch) in [(64, 0, false), (64, 128, false), (32, 4, false),
+                                    (17, 0, false), (96, 0, true), (128, 4, true)] {
+        let prog = bpermute_program(threads, offset, branch);
+        let p = ir::build(&prog.code, prog.wave64, prog.vgprs).expect("ir::build");
+        let shader = lowered(&prog, &p, &HashSet::new()).expect("lower");
+        let mut native64 = lowered_on(&prog, &p, &HashSet::new(), 64).expect("native wave64");
+        if let Ok(mut validator) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
+            validator.validate(&mut native64.dxil).expect("native wave64 DXIL");
+            eprintln!("Validated native wave64 DXIL: {threads} threads, offset {offset}");
+        } else {
+            eprintln!("DXIL validator unavailable; skipped native wave64 validation");
+        }
+        for (width, shader) in [(32, &shader), (64, &native64)] {
+            for (mask, limit) in [(32, threads), (31, threads), (1, threads - 5), (31, 13)] {
+                let Some(got) = on_the_card_uav(shader, width, [mask, limit], threads) else { break };
+                assert_eq!(got, expected_bpermute(threads, offset, mask, limit),
+                           "threads={threads} offset={offset} branch={branch} xor={mask} active<{limit}");
+            }
+        }
+    }
+}
+
 /// 64 threads in one console wave. Each thread t holds the bit `1 << (t >> 1)`; the threads
 /// below s0 (a root constant) OR theirs over the wave inside `if (t < s0) { ... }` and store
 /// the result to dword 0 of the raw UAV.
@@ -1418,5 +1548,194 @@ fn both_host_waves_observe_the_lds_flag_after_the_join() {
     eprintln!("all 14 flag dispatches passed on a 32-lane hardware adapter");
 }
 
+/// Synthetic fixed-lane broadcast into one UAV dword per thread.
+/// Every source is a nonzero base plus the thread index, not a uniform value.
+fn nv05d1_lane_read_program(
+    wave64: bool,
+    threads: u32,
+    lane: u32,
+    whole_wave: bool,
+) -> NativeProgram {
+    let mov = |dst: u32, src: u32| {
+        0x7E00_0200 | dst << 17 | src
+    };
+
+    let mut body = vec![
+        0x4A0E_00FF, 0x1234_0000, // v_add_nc_u32 v7, 0x12340000, v0
+    ];
+
+    if whole_wave {
+        body.push(if wave64 {
+            0xBE8C_25C1 // s_or_saveexec_b64 s[12:13], -1
+        } else {
+            0xBE8C_3DC1 // s_or_saveexec_b32 s12, -1
+        });
+    }
+
+    body.extend([
+        0xD760_0006,
+        263 | ((128 + lane) << 9),
+        // v_readlane_b32 s6, v7, lane
+    ]);
+
+    if whole_wave {
+        body.push(if wave64 {
+            0xBEFE_040C // s_mov_b64 exec, s[12:13]
+        } else {
+            0xBEFE_030C // s_mov_b32 exec_lo, s12
+        });
+    }
+
+    body.extend([
+        mov(8, 6),   // v_mov_b32 v8, s6
+        mov(10, 263), // ordinary vector use of v7
+        0x3412_0082, // v_lshlrev_b32 v9, 2, v0
+    ]);
+
+    body.extend(buffer_store_uav(8, 9));
+
+    native_of(&body, wave64, threads)
+}
+
+#[test]
+fn nv05d1_native_readlane_gpu_reference() {
+    for (wave64, threads, lane) in [
+        (false, 32, 0),
+        (false, 32, 15),
+        (false, 32, 31),
+        (true, 64, 0),
+        (true, 64, 31),
+        (true, 64, 32),
+        (true, 64, 63),
+    ] {
+        let native = nv05d1_lane_read_program(
+            wave64, threads, lane, false
+        );
+
+        let p = ir::build(
+            &native.code,
+            native.wave64,
+            native.vgprs,
+        ).expect("IR");
+
+        assert!(
+            p.blocks.iter()
+                .flat_map(|b| &b.insts)
+                .any(|i| i.name() == "v_readlane_b32"),
+            "fixed-lane read must survive IR unspill"
+        );
+
+        let shader = lowered_on(
+            &native,
+            &p,
+            &HashSet::new(),
+            32,
+        ).expect("ordinary lane-read lowering");
+
+        if let Ok(mut validator) = validator::Validator::load(
+            validator::Validator::default_path().as_deref()
+        ) {
+            let mut copy = shader.dxil.clone();
+            validator.validate(&mut copy)
+                .expect("DXIL validation");
+        }
+
+        let got = dispatched_words(
+            &shader,
+            &[0; 4],
+            threads,
+        ).expect("NV05D1 requires hardware GPU readback");
+
+        assert_eq!(
+            got,
+            vec![0x1234_0000 + lane; threads as usize],
+            "wave64={wave64}, selected lane={lane}"
+        );
+
+        eprintln!(
+            "NV05D1_REFERENCE_PASS wave64={wave64} lane={lane}"
+        );
+    }
+}
+
+#[test]
+fn nv05d1_whole_wave_readlane_refusal() {
+    let mut refused = 0;
+
+    for (wave64, threads, lane) in [
+        (false, 32, 0),
+        (false, 32, 15),
+        (false, 32, 31),
+        (true, 64, 0),
+        (true, 64, 31),
+        (true, 64, 32),
+        (true, 64, 63),
+    ] {
+        let native = nv05d1_lane_read_program(
+            wave64, threads, lane, true
+        );
+
+        let p = ir::build(
+            &native.code,
+            native.wave64,
+            native.vgprs,
+        ).expect("IR");
+
+        let count: usize = (0..p.blocks.len())
+            .map(|b| super::wave::sections(&p, b).len())
+            .sum();
+
+        assert_eq!(count, 1, "whole-wave section");
+
+        assert!(
+            p.blocks.iter()
+                .flat_map(|b| &b.insts)
+                .any(|i| i.name() == "v_readlane_b32"),
+            "fixed-lane read must survive IR unspill"
+        );
+
+        match lowered_on(
+            &native,
+            &p,
+            &HashSet::new(),
+            32,
+        ) {
+            Err(error) => {
+                assert!(
+                    matches!(&error, ShaderError::Unsupported { what, .. }
+                        if *what == "a whole-wave section step the simulation does not follow"),
+                    "unexpected refusal: {error:?}"
+                );
+                eprintln!(
+                    "NV05D1_REFUSAL wave64={wave64} lane={lane}: {error:?}"
+                );
+                refused += 1;
+            }
+            Ok(shader) => {
+                let got = dispatched_words(
+                    &shader,
+                    &[0; 4],
+                    threads,
+                ).expect("unexpected accepted shader must run");
+
+                panic!(
+                    "NV05D1_UNEXPECTED_ACCEPTANCE wave64={wave64} lane={lane}: {got:?}"
+                );
+            }
+        }
+    }
+
+    assert_eq!(refused, 7);
+}
+
 #[path = "paired_tests.rs"]
 mod paired;
+
+/// `buffer_store_dword v<vdata>, v<vaddr_bytes>, s[8:11], 0 offen` (from edsuuu/VI-BR-PORT's
+/// tests, for the lane provenance tests above).
+fn buffer_store_uav(vdata: u8, vaddr_bytes: u8) -> [u32; 2] {
+    [
+        0x38u32 << 26 | 0x1Cu32 << 18 | 0x1000,
+        0x80u32 << 24 | 2u32 << 16 | (u32::from(vdata) << 8) | u32::from(vaddr_bytes),
+    ]
+}

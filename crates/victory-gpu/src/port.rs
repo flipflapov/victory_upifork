@@ -227,15 +227,22 @@ fn open_region(device: &ID3D12Device, at: u64, end: u64) -> Result<Region, (usiz
 
 /// Whether every page of `[at, at + len)` is committed.
 fn committed(at: usize, len: usize) -> bool {
+    let Some(end) = at.checked_add(len) else {
+        return false;
+    };
     let mut here = at;
-    while here < at + len {
+    while here < end {
         // SAFETY: plain data filled in by the query.
         let mut info: mem::MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
         // SAFETY: a valid out pointer of the right size.
         if unsafe { mem::VirtualQuery(here as *const _, &mut info, size_of_val(&info)) } == 0 || info.State != mem::MEM_COMMIT {
             return false;
         }
-        here = (info.BaseAddress as usize).saturating_add(info.RegionSize);
+        let next = (info.BaseAddress as usize).saturating_add(info.RegionSize);
+        if next <= here {
+            return false;
+        }
+        here = next;
     }
     true
 }
@@ -250,6 +257,9 @@ fn bounds(regions: &[Region]) {
 /// The title maps other pages at `[at, at + len)`: the regions over it are
 /// forgotten (what is placed in them is let go by the caller).
 pub(crate) fn forget(at: usize, len: usize) {
+    if len == 0 {
+        return;
+    }
     let (at, end) = (at as u64, (at as u64).saturating_add(len as u64));
     if BOUNDS[1].load(Ordering::Relaxed) <= at || BOUNDS[0].load(Ordering::Relaxed) >= end {
         return;
@@ -263,6 +273,9 @@ pub(crate) fn forget(at: usize, len: usize) {
 
 /// Whether `[at, at + len)` touches ported memory (a quick look).
 fn touches(at: usize, len: usize) -> bool {
+    if len == 0 {
+        return false;
+    }
     let hi = BOUNDS[1].load(Ordering::Relaxed);
     hi != 0 && (at as u64) < hi && (at as u64).saturating_add(len as u64) > BOUNDS[0].load(Ordering::Relaxed)
 }
@@ -388,6 +401,9 @@ mod tests {
             assert_eq!(second.bias, 0);
             // The title's views may change under the heap.
             drop((placed, second));
+            assert!(!touches(base as usize + K, 0));
+            forget(base as usize + K, 0);
+            assert_eq!(REGIONS.lock().unwrap().len(), regions, "an empty range forgets nothing");
             forget(base as usize, 8 * K);
             for view in views {
                 assert!(mem::UnmapViewOfFile2(process, view, mem::MEM_PRESERVE_PLACEHOLDER) != 0, "the title's own view can be unmapped");
@@ -397,5 +413,11 @@ mod tests {
             mem::VirtualFree(hole.add(3 * K).cast(), 0, mem::MEM_RELEASE);
             windows_sys::Win32::Foundation::CloseHandle(section);
         }
+    }
+
+    #[test]
+    fn committed_rejects_overflowing_range() {
+        assert!(!committed(usize::MAX, 1));
+        assert!(!committed(usize::MAX - 8, 16));
     }
 }
