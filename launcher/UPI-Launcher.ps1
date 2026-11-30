@@ -219,10 +219,13 @@ if ($Turbo -and !$Safe) {
     # for nothing (ProjectLeonida/mandy: 88.5 -> 73.9 ms a frame; mean 116.8 ->
     # 104.9 ms with the fill rule alone).
     $settings['VICTORY_FILL_TITLE'] = '1'
-    # (Not VICTORY_PLACED_TITLE=1 nor VICTORY_STORE_BESIDE=1 since run
-    # 2026-11-30 20:50: with them the submitting thread waited 34 ms a frame
-    # on average for flights, 9 before, most of it for "title memory changed
-    # under shader writes" in an 8-byte copy, a wait it never had.)
+    # Back on since run 2026-11-30 21:24, which ran without it: the submitting
+    # thread waited 43 ms a frame on average for flights for "what a copy at
+    # its place writes" (the title's ring of constants), against 8 with it in
+    # the run before (which had 19 more for title memory changed under shader
+    # writes; 4 in the run without). (Not VICTORY_STORE_BESIDE=1: the run with
+    # both had that wait, which may be its.)
+    $settings['VICTORY_PLACED_TITLE'] = '1'
     # The card is busy most of the frame here: a loop of ours keeping its
     # clocks up only takes its share (mandy measured +2 ms a frame with it on
     # a busy card).
@@ -237,7 +240,13 @@ if ($Turbo -and !$Safe) {
     # paired form is its own; this one is VI-BR-PORT's: if the picture breaks
     # in turbo, the plain mode has none of them. (Not 8dd8d739047fe557: paired
     # it took 2.4 ms a dispatch against 1.8, run 2026-11-30 20:50.)
-    $settings['VICTORY_WAVE_PAIRED_FOR'] = 'ae0deeafe219c15c,407eca669212d400,18d957e62926ed3e,5e3dd99e0f067aee,57f1b81de55c2842,02384a60fda6f2d0,339d476c267c03c7,39998898c90889b2,c042a10ed3428758,c85cb6bc1cd8e2ad,c80d02ddc38ef279,be6ce5d849d51127,922e1d0ee1e19a85,1f1fbd86759b3da2,0ffd3b911e35e7d0,71883e40620a567a,3c9d23fa83d63d43,4031c6c05fa7ec48,bc76c37f9fa3672b,0a5ecfee6b79e13b,d3e5b737ea7cc150,55d2bce91ec9abcc,f8f712930c606707,40bc5fd052acfdf4,294e7cdd91ebd1f1,b7953a05b189dfc1,a53a7977fe762268,be14e72d86362031,0a5d4f9047b3dce4,12b0005a30bc18a9,2620618869072a85,eb9a057a81d18c42,89ed0b981f99573c,b2711644ca5566cc,0903802745985664,ce2378e5e8711aad,136986812880cead,3c196d81eca7ff15,acf14a70f37fb012,f79824724d8e2daf,f0aa2b1e79275592,c4183d3cbee28e8e,2e92491c2ae5472b'
+    # And the water's two tiled light programs (CS_TransmissionVolumetrics_Tiled
+    # 5dc3b25986622949 and _LocalLights 6f225b641c5b0708), wave-wide otherwise,
+    # with group barriers in six branches: one dispatch of 6f225b641c5b0708
+    # took 59-72 ms of the card in run 2026-11-30 21:24 (13 ms on average where
+    # it ran). With the tile list right (VICTORY_WATER_TILE_SLOTS), VI-BR-PORT
+    # found every tile lit whatever form these two have.
+    $settings['VICTORY_WAVE_PAIRED_FOR'] = '5dc3b25986622949,6f225b641c5b0708,ae0deeafe219c15c,407eca669212d400,18d957e62926ed3e,5e3dd99e0f067aee,57f1b81de55c2842,02384a60fda6f2d0,339d476c267c03c7,39998898c90889b2,c042a10ed3428758,c85cb6bc1cd8e2ad,c80d02ddc38ef279,be6ce5d849d51127,922e1d0ee1e19a85,1f1fbd86759b3da2,0ffd3b911e35e7d0,71883e40620a567a,3c9d23fa83d63d43,4031c6c05fa7ec48,bc76c37f9fa3672b,0a5ecfee6b79e13b,d3e5b737ea7cc150,55d2bce91ec9abcc,f8f712930c606707,40bc5fd052acfdf4,294e7cdd91ebd1f1,b7953a05b189dfc1,a53a7977fe762268,be14e72d86362031,0a5d4f9047b3dce4,12b0005a30bc18a9,2620618869072a85,eb9a057a81d18c42,89ed0b981f99573c,b2711644ca5566cc,0903802745985664,ce2378e5e8711aad,136986812880cead,3c196d81eca7ff15,acf14a70f37fb012,f79824724d8e2daf,f0aa2b1e79275592,c4183d3cbee28e8e,2e92491c2ae5472b'
     # (VICTORY_LAND_THREADS=6 was tried in run 2026-11-26 23:30: the landings
     # took as long as with the default 3, waiting on title memory that pages.)
     # (Neptune by Dolberth's smart copy-back, VICTORY_SMART_COPY_BACK=1, is
