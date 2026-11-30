@@ -726,6 +726,19 @@ fn sweep() {
     crate::resource::let_go_idle();
 }
 
+/// How long the line may go without a moment with nothing in the air before one is made for the
+/// sweep (a settle of every flight): `VICTORY_SWEEP_EVERY_MS`, 4,000 by default (1,500 before).
+/// Run 2026-11-30 22:54 (RTX 3060, 6 frames a second): the submitting thread stood 11 ms a frame
+/// on average in those settles, a wait of every flight every nine frames or so; what the sweep
+/// lets go of is idle for seconds to minutes before it goes, so a sweep every 4 s lets it go about
+/// as soon.
+fn forced_sweep_ms() -> u64 {
+    static MS: OnceLock<u64> = OnceLock::new();
+    *MS.get_or_init(|| {
+        std::env::var("VICTORY_SWEEP_EVERY_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(4000).max(1000)
+    })
+}
+
 /// The number of the newest submission begun, and of the newest of which all
 /// before it have finished too.
 pub(crate) fn submissions() -> (u64, u64) {
@@ -6484,7 +6497,7 @@ impl Host {
             }
             sweep();
             SWEPT.store(now_ms(), Ordering::Relaxed);
-        } else if late_free_present() && now_ms() > SWEPT.load(Ordering::Relaxed) + 1500 {
+        } else if late_free_present() && now_ms() > SWEPT.load(Ordering::Relaxed) + forced_sweep_ms() {
             // With the present sent ahead nothing else brings a moment
             // with nothing in the air: one is made for the sweep.
             self.settle(&mut submitted, WHY_SYNC);
