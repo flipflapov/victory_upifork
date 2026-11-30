@@ -111,7 +111,16 @@ $settings = [ordered]@{
     # times as long as at the console's 30 and break into blocks of an older
     # picture on camera turns (ProjectLeonida/mandy 504ea0e41, voidopcode/vilocity
     # a0aa988). Not part of the shader translation.
-    VICTORY_LEAVE_OUT           = '51e19585b4753814,aaabcd7a8ec90db8,9f3ecb8d133084bf,2a00e6082220d9a5'
+    # Also left out, as before 28 Nov: the decal heap's relocations
+    # (CS_DefragHeap_ComputeRelocations 02384a60fda6f2d0) and the meshlets'
+    # triangles (CS_CollectTriangles_Meshlets 6b82bc7d22016cb5). No form
+    # translated them then and they were dropped; the paired form's last try
+    # has run them since 28 Nov, and white blocks (on glass indoors) and
+    # trees shown and gone again came after. ProjectLeonida/mandy saw white
+    # blotches from the heap's relocations in 32-lane halves. And the heat
+    # haze's in-scattering (731a39171b568298), which furrVIco's launcher
+    # leaves out by default ("slower and can smear").
+    VICTORY_LEAVE_OUT           = '51e19585b4753814,aaabcd7a8ec90db8,9f3ecb8d133084bf,2a00e6082220d9a5,02384a60fda6f2d0,6b82bc7d22016cb5,731a39171b568298'
     # (Not VICTORY_WAVE_PAIRED=early, the paired form before the forms with
     # group barriers for every program, after VIctory-NVIDIA 05d1c5641: in run
     # 2026-12-01 00:14 white blocky haze covered much of the picture and the
