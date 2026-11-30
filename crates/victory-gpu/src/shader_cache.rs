@@ -176,7 +176,7 @@ pub fn precompile(container: &[u8]) -> Result<bool, String> {
         .map_err(|e| e.to_string())
     };
     match CACHE.get() {
-        Some(cache) => cached(cache, &key_for(paired), container, translate, true)?,
+        Some(cache) => cached(cache, &key_for(paired, container), container, translate, true)?,
         None => translate(container)?,
     };
     // (Counts other threads' misses too: the caller only adds them up.)
@@ -196,7 +196,7 @@ pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
         .map_err(|e| e.to_string())
     };
     match CACHE.get() {
-        Some(cache) => cached(cache, &key_for(paired), container, translate, refresh_in_runs()),
+        Some(cache) => cached(cache, &key_for(paired, container), container, translate, refresh_in_runs()),
         None => translate(container),
     }
 }
@@ -212,13 +212,20 @@ fn paired_first(container: &[u8]) -> bool {
 /// The cache key's build for a program: [`build`], and for a program named in
 /// `VICTORY_WAVE_PAIRED_FOR` ([`paired_first`]) that build with the paired form marked, so the
 /// named programs alone are translated again when the list changes.
-fn key_for(paired: bool) -> [u8; 32] {
-    if !paired {
+fn key_for(paired: bool, container: &[u8]) -> [u8; 32] {
+    let rewritten = victory_shader::emit::host_form_named(container);
+    if !paired && !rewritten {
         return build();
     }
     let mut hash = blake3::Hasher::new();
     hash.update(&build());
-    hash.update(b"VICTORY_WAVE_PAIRED_FOR: the paired form first");
+    if paired {
+        hash.update(b"VICTORY_WAVE_PAIRED_FOR: the paired form first");
+    }
+    if rewritten {
+        // (the water's tile lists a slot a lane: `victory_shader::emit::host_form`)
+        hash.update(b"VICTORY_WATER_TILE_SLOTS");
+    }
     *hash.finalize().as_bytes()
 }
 
