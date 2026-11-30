@@ -276,6 +276,17 @@ if ($Turbo -and !$Safe) {
     # memory held for mapping changes 43 -> 9 ms a frame, the frame 111.6 ->
     # 94.4 ms on average (after Op-lite/OP-lite, vilocity, VIctory-NVIDIA).
     $settings['VICTORY_SECTION_MB'] = '16'
+    # Upload and shared buffers of up to 4 MiB cut from 64 MiB blocks made
+    # resident once, not each a committed buffer with MakeResident and a wait
+    # for the card (ProjectLeonida/mandy, after VIctory-NVIDIA): in run
+    # 2026-12-01 02:28 the PC made 30-490 shared buffers a frame where the city
+    # loads, 20-1320 ms of the threads a frame, and waited 134 s in all for
+    # new memory in a run of 9.5 minutes.
+    $settings['VICTORY_SMALL_BUFFER_POOL'] = '1'
+    # A thread remembers which window of title memory outside buffers an
+    # address was found in while neither table changed (ProjectLeonida/mandy,
+    # after gmanka/victory: about 14 ms a frame on a discrete card).
+    $settings['VICTORY_QUICK_FIND_WINDOWS'] = '1'
     # The water's two tiled light programs (CS_TransmissionVolumetrics_Tiled
     # 5dc3b25986622949 and _LocalLights 6f225b641c5b0708) in the paired form,
     # wave-wide otherwise, with group barriers in six branches: one dispatch
