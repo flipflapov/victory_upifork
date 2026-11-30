@@ -479,6 +479,18 @@ fn paired_on() -> bool {
     PAIRED_FIRST.get() || *ALL.get_or_init(|| std::env::var_os("VICTORY_WAVE_PAIRED").is_some_and(|v| v == "1"))
 }
 
+/// Whether the paired form is tried for every program the plain forms and the local-wave idiom
+/// do not take, before the exact forms with group barriers (`without skips, scalars followed`)
+/// and the wave-wide branches: `VICTORY_WAVE_PAIRED=early`. trustno1-coder/VIctory-NVIDIA
+/// 05d1c5641 did so with its folded form (a console wave in one host wave, as this one): with
+/// some 120 console wave64 compute programs in those other forms foliage flickered (trees and
+/// plants drawn a frame and gone the next); folded before the deep skips and the wave-wide
+/// branches it was clean, folded only before the approximate forms it still flickered.
+fn paired_early() -> bool {
+    static EARLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *EARLY.get_or_init(|| std::env::var_os("VICTORY_WAVE_PAIRED").is_some_and(|v| v == "early"))
+}
+
 /// Translates the vertex, pixel, compute or mesh program of a console
 /// shader container.
 ///
@@ -795,6 +807,15 @@ fn emit_forms(
         // form; no barriers), then the other exact forms; then approximate
         for exact in [true, false] {
             if !exact {
+                // `VICTORY_WAVE_PAIRED=early` ([`paired_early`]): the paired form first here.
+                if paired_early() && !PAIRED_FIRST.get() && !PAIRED_LAST_OFF.get() {
+                    let again = emit_paired(c, native, p, st);
+                    lower::take_needs();
+                    report("paired, early", &again);
+                    if done(&again) {
+                        return again.map(|(shader, _)| shader);
+                    }
+                }
                 // Before anything approximate, the exact forms that cost group barriers.
                 // Every skip left out that the code after it cannot see
                 // ([`ir::without_skips`], `deep`): most of the body is then code every

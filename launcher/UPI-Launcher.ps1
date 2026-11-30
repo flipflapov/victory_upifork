@@ -111,6 +111,18 @@ $settings = [ordered]@{
     # picture on camera turns (ProjectLeonida/mandy 504ea0e41, voidopcode/vilocity
     # a0aa988). Not part of the shader translation.
     VICTORY_LEAVE_OUT           = '51e19585b4753814,aaabcd7a8ec90db8,9f3ecb8d133084bf,2a00e6082220d9a5'
+    # Trees and objects drawn a frame and gone the next (run 2026-11-30 22:54):
+    # console wave64 compute programs (the trees' batch culling among them)
+    # took the forms with group barriers (deep skips, wave-wide branches) on
+    # the 32-lane card. Those the plain forms do not take try the paired form
+    # first, as trustno1-coder/VIctory-NVIDIA 05d1c5641 does with its folded
+    # one (foliage flickered there until it did). Part of the translation:
+    # set in every mode; the first start translates every shader again.
+    VICTORY_WAVE_PAIRED         = 'early'
+    # The water's two heavy draws (60-65 ms of the card a frame where water
+    # is in view) saved as the title gives them and as translated, into
+    # shaders-water beside the launcher, to be looked at: four files each.
+    VICTORY_SHADER_SAVE_ONLY    = '81749e9de9a48b7b,a09dcf112c9345a7,5661fc67ffeefd94,b611cae927f41d36'
     # the frame statistics line (fps, ms/frame) and the memory lines in the
     # log (VICTORY_BLOBS_LOG=1 adds the shaders that do not translate and
     # what the pipeline methods 0x1c8 and 0x218 are given, as base64)
@@ -258,6 +270,7 @@ foreach ($k in $settings.Keys) {
     if (!(Test-Path "Env:$k")) { Set-Item "Env:$k" $settings[$k] }
 }
 if (!$env:VICTORY_DATA_DIR) { $env:VICTORY_DATA_DIR = Join-Path $here 'state' }
+if (!$env:VICTORY_SHADER_SAVE) { $env:VICTORY_SHADER_SAVE = Join-Path $here 'shaders-water' }
 # Turbo: a lighter set of the title's own graphics settings (its settings.xml
 # in the data folder, which it rewrites with its console defaults when it exits
 # by itself), as ProjectLeonida/mandy writes it (LEONIDA_TITLE_GRAPHICS, from

@@ -163,7 +163,19 @@ impl Shader {
                 };
                 // `VICTORY_SHADER_SAVE=<dir>`: each shader as the title gave it (`.cdxil`) and as
                 // translated (`.dxil`), by the hash crash reports name it with
-                if let Some(dir) = std::env::var_os("VICTORY_SHADER_SAVE") {
+                // (`VICTORY_SHADER_SAVE_ONLY=<hash>,...`: those shaders alone)
+                static ONLY: OnceLock<Vec<String>> = OnceLock::new();
+                let only = ONLY.get_or_init(|| {
+                    std::env::var("VICTORY_SHADER_SAVE_ONLY")
+                        .unwrap_or_default()
+                        .split(',')
+                        .map(|h| h.trim().to_ascii_lowercase())
+                        .filter(|h| !h.is_empty())
+                        .collect()
+                });
+                if let Some(dir) = std::env::var_os("VICTORY_SHADER_SAVE")
+                    && (only.is_empty() || only.iter().any(|h| self.hash.starts_with(h.as_str())))
+                {
                     let dir = std::path::PathBuf::from(dir);
                     let _ = std::fs::create_dir_all(&dir);
                     let stem = format!("{}.{}", self.hash, self.stage);
