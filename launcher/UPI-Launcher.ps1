@@ -22,6 +22,11 @@
 #             of 3 frames at 4 and at 5.5 minutes (logs\timeline-*.json and
 #             .txt: the chain of work and waits each frame came out of) and
 #             the memory lines by category
+#   -Plain    with -Turbo: the accelerations that run while the title plays
+#             and may show it stale bytes off (indirect records clamped one
+#             at a time, the title's own fills and placed copies waited for,
+#             write-combined memory copied back, no memory used in place):
+#             to tell whether a fault of the picture comes from them
 #   -Light    a lighter set of the title's own graphics settings written
 #             into them (shorter detail and grass distances and the rest;
 #             without it the file the title wrote first is put back)
@@ -33,7 +38,7 @@
 # A VICTORY_* variable set before this script runs wins over its setting.
 # Keep this file ASCII: Windows PowerShell 5.1 reads a script without a byte
 # order mark in the system code page.
-param([switch]$Turbo, [switch]$SeriesX, [switch]$Safe, [switch]$NoPrep, [switch]$Diag, [switch]$Light)
+param([switch]$Turbo, [switch]$SeriesX, [switch]$Safe, [switch]$NoPrep, [switch]$Diag, [switch]$Light, [switch]$Plain)
 $ErrorActionPreference = 'Stop'
 
 $here = $PSScriptRoot
@@ -273,6 +278,13 @@ if ($Turbo -and !$Safe) {
     # a frame and the frame rate not at all, and faces came out crumpled:
     # passes read what shaders wrote before it came back.)
 }
+if ($Plain) {
+    $settings['VICTORY_INDIRECT_BATCH'] = '1'
+    $settings['VICTORY_FILL_TITLE'] = '0'
+    $settings['VICTORY_PLACED_TITLE'] = '0'
+    $settings['VICTORY_WC_NO_BACK'] = '0'
+    $settings['VICTORY_INPLACE'] = '0'
+}
 foreach ($k in $settings.Keys) {
     if (!(Test-Path "Env:$k")) { Set-Item "Env:$k" $settings[$k] }
 }
@@ -338,6 +350,7 @@ $mode = @($console)
 if ($Turbo -and !$Safe) { $mode += 'turbo' }
 if ($Safe) { $mode += 'safe' }
 if ($Diag) { $mode += 'diag' }
+if ($Plain) { $mode += 'plain' }
 
 # What Windows can commit (RAM and page file): the process commits 19-20 GB
 # in the world. With 24 GB in all (a small page file) it had under 1 GB left

@@ -3276,6 +3276,35 @@ impl State {
     }
 
     /// Runs a dispatch on the host.
+    /// Which surfaces a dispatch of the reflections' miss program (`CS_RayMiss`) is of: its first
+    /// root constant (0 opaque, 1 transparent, then water's); `u32::MAX` if unknown.
+    fn miss_layer(&self, p: &HostPipeline) -> u32 {
+        p.stages
+            .first()
+            .map(|s| s.translated())
+            .and_then(|t| t.used.iter().find(|u| u.root == RootType::Constants))
+            .and_then(|u| match self.roots_ref(true).get(usize::from(u.slot)) {
+                Some(Root::Constants(c)) => c.first().copied(),
+                _ => None,
+            })
+            .unwrap_or(u32::MAX)
+    }
+
+    /// Whether this dispatch of `p` is the reflections' miss program for opaque or transparent
+    /// surfaces, which is left out (`VICTORY_RAYMISS_KEEP=1`: run, as before). With every ray a
+    /// miss (`VICTORY_RT_MISS`, no ray-tracing structures) nearly every reflection ray the
+    /// screen-space march does not resolve reaches it, and it gives each the sky's light: a
+    /// white veil on glass, floors and other reflecting surfaces, which the title's denoiser
+    /// cannot smooth. Left out, those rays keep what the screen-space passes found. Water's are
+    /// kept: without them its reflections hold earlier frames' bytes. (edsuuu/VI-BR-PORT
+    /// 8ac9d32f, from trustno1-coder/VIctory-NVIDIA e2d7854e3.)
+    fn sky_miss_left_out(&self, p: &HostPipeline) -> bool {
+        static KEEP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        !*KEEP.get_or_init(|| std::env::var_os("VICTORY_RAYMISS_KEEP").is_some_and(|v| v == "1"))
+            && p.stages.first().is_some_and(|s| s.shader.ray_miss)
+            && matches!(self.miss_layer(p), 0 | 1)
+    }
+
     pub(crate) fn dispatch(&mut self, list: &HostList, x: u32, y: u32, z: u32, flags: u32) {
         // It may write the arguments a window holds clamped.
         self.window = None;
@@ -3314,6 +3343,10 @@ impl State {
         };
         if !p.compute {
             once!("a dispatch with a graphics pipeline");
+            return;
+        }
+        if self.sky_miss_left_out(p) {
+            once!("reflections' miss program left out for opaque and transparent surfaces (VICTORY_RAYMISS_KEEP=1 runs it)");
             return;
         }
         if !self.bind(list, p, true) {
@@ -4476,6 +4509,10 @@ impl State {
             crate::pipeline::note_drop(self.pipeline as This);
             return false;
         };
+        if kind == DISPATCH && self.sky_miss_left_out(p) {
+            once!("reflections' miss program left out for opaque and transparent surfaces (VICTORY_RAYMISS_KEEP=1 runs it)");
+            return false;
+        }
         // Indirect rectangles (the title's tiled lighting, 256
         // indirect draws a frame, makes their corners from the vertex
         // number) are completed by the pipeline's geometry stage: the

@@ -67,6 +67,10 @@ pub(crate) struct Shader {
     /// A pixel program of the title's decoration bake ([`bakes`]).
     #[cfg(windows)]
     pub(crate) bakes: bool,
+    /// The reflections' miss program (`CS_RayMiss_<hash>`, not `_Volumetrics` nor the screen
+    /// probes'): `crate::draw`'s `sky_miss_left_out`.
+    #[cfg(windows)]
+    pub(crate) ray_miss: bool,
     #[cfg(windows)]
     translated: OnceLock<Option<Translated>>,
     /// A pixel shader translated for draws under the console's sample mask
@@ -136,6 +140,16 @@ fn program_name(container: &[u8]) -> &str {
     ""
 }
 
+/// Whether `container` is the reflections' miss program: `CS_RayMiss_` and the eight hex digits
+/// of a variant's hash (not `CS_RayMiss_Volumetrics`, nor `CS_ScreenProbe_RayMiss`).
+#[cfg(windows)]
+fn ray_miss(container: &[u8]) -> bool {
+    const NAME: &[u8] = b"CS_RayMiss_";
+    container.windows(NAME.len() + 9).any(|w| {
+        w.starts_with(NAME) && w[NAME.len()..NAME.len() + 8].iter().all(u8::is_ascii_hexdigit) && w[NAME.len() + 8] == b'_'
+    })
+}
+
 /// The shared container for `bytes`.
 fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
     let full = blake3::hash(bytes);
@@ -152,6 +166,8 @@ fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
                 container: bytes.to_vec(),
                 #[cfg(windows)]
                 ambient: (stage == "compute").then(|| crate::ambient::role(bytes)).flatten(),
+                #[cfg(windows)]
+                ray_miss: stage == "compute" && ray_miss(bytes),
                 bakes: bakes(bytes),
                 #[cfg(windows)]
                 translated: OnceLock::new(),
@@ -277,6 +293,7 @@ impl Shader {
                     container: self.container.clone(),
                     ambient: None,
                     bakes: self.bakes,
+                    ray_miss: self.ray_miss,
                     translated: OnceLock::new(),
                     masked: true,
                     masked_twin: OnceLock::new(),

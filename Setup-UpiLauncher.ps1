@@ -204,6 +204,8 @@ $script = Join-Path $InstallDir 'UPI-Launcher.ps1'
 $safe = ' (' + (-join [char[]](0x0431, 0x0435, 0x0437, 0x043E, 0x043F, 0x0430, 0x0441, 0x043D, 0x044B, 0x0439)) + ')'
 # " (turbo)" in Russian, the same way.
 $turbo = ' (' + (-join [char[]](0x0442, 0x0443, 0x0440, 0x0431, 0x043E)) + ')'
+# " (turbo-test)" in Russian, the same way.
+$turboTest = ' (' + (-join [char[]](0x0442, 0x0443, 0x0440, 0x0431, 0x043E, 0x002D, 0x0442, 0x0435, 0x0441, 0x0442)) + ')'
 # " (diagnostics)" in Russian, the same way.
 $diagName = ' (' + (-join [char[]](0x0434, 0x0438, 0x0430, 0x0433, 0x043D, 0x043E, 0x0441, 0x0442, 0x0438, 0x043A, 0x0430)) + ')'
 $desktop = [Environment]::GetFolderPath('Desktop')
@@ -219,6 +221,7 @@ foreach ($folder in $ShortcutDirectory, $desktop) {
     $entries = @(
         @{ Name = $AppName; Switch = '' }
         @{ Name = "$AppName$turbo"; Switch = ' -Turbo' }
+        @{ Name = "$AppName$turboTest"; Switch = ' -Turbo -Plain' }
         @{ Name = "$AppName (Series X)"; Switch = ' -SeriesX' }
         @{ Name = "$AppName$safe"; Switch = ' -Safe' }
     )
