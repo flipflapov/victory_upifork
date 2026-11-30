@@ -168,7 +168,12 @@ pub fn precompile(container: &[u8]) -> Result<bool, String> {
     let misses = MISSES.load(Ordering::Relaxed);
     let paired = paired_first(container);
     let translate = |c: &[u8]| {
-        victory_shader::emit::with_paired_first(paired, || victory_shader::emit::translate(c)).map_err(|e| e.to_string())
+        // (hashed only here, on a miss)
+        let refused = victory_shader::emit::paired_last_refused(&blake3::hash(c).to_hex());
+        victory_shader::emit::with_paired_last(refused, || {
+            victory_shader::emit::with_paired_first(paired, || victory_shader::emit::translate(c))
+        })
+        .map_err(|e| e.to_string())
     };
     match CACHE.get() {
         Some(cache) => cached(cache, &key_for(paired), container, translate, true)?,
@@ -183,7 +188,12 @@ pub fn precompile(container: &[u8]) -> Result<bool, String> {
 pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
     let paired = paired_first(container);
     let translate = |c: &[u8]| {
-        victory_shader::emit::with_paired_first(paired, || victory_shader::emit::translate(c)).map_err(|e| e.to_string())
+        // (hashed only here, on a miss)
+        let refused = victory_shader::emit::paired_last_refused(&blake3::hash(c).to_hex());
+        victory_shader::emit::with_paired_last(refused, || {
+            victory_shader::emit::with_paired_first(paired, || victory_shader::emit::translate(c))
+        })
+        .map_err(|e| e.to_string())
     };
     match CACHE.get() {
         Some(cache) => cached(cache, &key_for(paired), container, translate, refresh_in_runs()),

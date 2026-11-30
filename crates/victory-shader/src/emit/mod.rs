@@ -405,6 +405,34 @@ pub struct UserData {
 thread_local! {
     /// See [`with_paired_first`].
     static PAIRED_FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// See [`with_paired_last`].
+    static PAIRED_LAST_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` (a translation) without [`emit`]'s last try in the paired form when `off`: for the
+/// programs the caller knows that form is wrong for (`VICTORY_WAVE_PAIRED_NOT`).
+pub fn with_paired_last<R>(off: bool, f: impl FnOnce() -> R) -> R {
+    let was = PAIRED_LAST_OFF.replace(off);
+    let r = f();
+    PAIRED_LAST_OFF.set(was);
+    r
+}
+
+/// Whether the program whose container's hash is `hash` is kept from the paired form's last try:
+/// one named in `VICTORY_WAVE_PAIRED_NOT` (hashes or their beginnings, commas between), by
+/// default the water's transmission volumetrics that no other form translates
+/// (`926c46bab3b86bd6`, `a10179ab7eda0dc3`, `6871d6e4b3ac9a10`): in the paired form a dark
+/// band with blocky fringes covered the lower third of the picture near water
+/// (ProjectLeonida/mandy, 2026-11-27), so they stay dropped as before. `=none`: no program.
+pub fn paired_last_refused(hash: &str) -> bool {
+    static NOT: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let not = NOT.get_or_init(|| {
+        let v = std::env::var("VICTORY_WAVE_PAIRED_NOT")
+            .unwrap_or_else(|_| "926c46bab3b86bd6,a10179ab7eda0dc3,6871d6e4b3ac9a10".into());
+        v.split(',').map(|h| h.trim().to_lowercase()).filter(|h| h.len() >= 8).collect()
+    });
+    let hash = hash.to_lowercase();
+    not.iter().any(|h| hash.starts_with(h.as_str()))
 }
 
 /// Runs `f` (a translation) with the paired form ([`emit_paired`]) tried for this program before
@@ -550,6 +578,7 @@ pub fn emit(
                 && native.wave64
                 && lower::host_max_wave() == 32
                 && !PAIRED_FIRST.get()
+                && !PAIRED_LAST_OFF.get()
                 && std::env::var_os("VICTORY_WAVE_PAIRED_LAST").is_none_or(|v| v != "0") =>
         {
             let again = emit_paired(c, native, p, st);

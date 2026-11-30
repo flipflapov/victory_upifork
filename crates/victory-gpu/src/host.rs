@@ -3510,6 +3510,35 @@ fn fill_is_titles(src: usize, len: usize) -> bool {
     !crate::watch::landed_lately(src, len, 600) || mode == 1 && crate::watch::written_since_taken(src, len)
 }
 
+/// Whether a copy at its place in a list ([`place`]) into bytes that flights in the air have declared
+/// written, but that no shader's write went into lately, is taken for the title's own: title memory takes it
+/// at submission, as with nothing in the air, and the steps of the submission that read its destination on
+/// the CPU do not wait for the flights (`VICTORY_PLACED_TITLE=1`; off unless asked for; the launcher's turbo
+/// asks). From ProjectLeonida/mandy 888a0819b and 37426fd9f (GPL-3.0).
+///
+/// The title copies a few hundred bytes of constants a frame into its ring, in the heap that the skinning
+/// passes declare written as a whole, and fills a constant buffer from them in the same submission. The copy
+/// was left to the card alone, so the fill stood until every flight had landed: one wait a frame, 44-48 ms of
+/// a 100 ms frame there; with this and `placed_undeclared` 88.5 -> 73.9 ms median a frame.
+///
+/// `declared`: whether a flight in the air declares the destination at all. Where none does, nothing in the
+/// air can write it, whatever landed there before (`VICTORY_PLACED_UNDECLARED=0`: asked of every destination).
+///
+/// What can go wrong: a flight in the air whose shader does write those bytes, for the first time in 600
+/// frames, lands after the copy was taken: title memory holds its bytes, not the copy's, until this
+/// submission lands (the card has them in the right order all along).
+fn placed_is_titles(dst: usize, len: usize, declared: bool) -> bool {
+    const SMALL: usize = 64 << 10;
+    static ON: OnceLock<(bool, bool)> = OnceLock::new();
+    let (on, undeclared) = *ON.get_or_init(|| {
+        (
+            std::env::var_os("VICTORY_PLACED_TITLE").is_some_and(|v| v == "1"),
+            std::env::var_os("VICTORY_PLACED_UNDECLARED").is_none_or(|v| v != "0"),
+        )
+    });
+    on && len <= SMALL && (!declared && undeclared || !crate::watch::landed_lately(dst, len, 600))
+}
+
 /// Diagnostics: the waits for flights, by what waited, why it was not done
 /// on the card ([`card_steps`]), its bytes, and the declared write it lies
 /// in (start, bytes).
@@ -8262,11 +8291,26 @@ impl HostList {
                         crate::port_journal::prep_wrote();
                     }
                     let free = !touches(air, p.src, p.src + p.len) && !touches(air, p.dst, p.dst + p.len);
+                    // Declared by flights, but the title's own by what has landed there (`placed_is_titles`).
+                    let titles = !free && p.titles(air);
                     batch.fill();
-                    if free {
+                    if free || titles {
                         batch.title_written();
                     }
-                    if let Some(bytes) = p.prepare(free) {
+                    if titles {
+                        static TAKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                        let n = TAKEN.fetch_add(1, Ordering::Relaxed) + 1;
+                        if n.is_power_of_two() {
+                            tracing::info!(
+                                n,
+                                dst = format_args!("{:#x}", p.dst),
+                                src = format_args!("{:#x}", p.src),
+                                len = p.len,
+                                "a copy at its place taken for the title's own under flights' declared writes: what reads it on the CPU does not wait for them (VICTORY_PLACED_TITLE)"
+                            );
+                        }
+                    }
+                    if let Some(bytes) = p.prepare(free, titles) {
                         batch.placed.push((p.shadow.clone(), p.dst, bytes));
                     }
                     (started, p.len)

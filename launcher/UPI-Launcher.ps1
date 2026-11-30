@@ -103,6 +103,13 @@ $settings = [ordered]@{
     # 2026-11-28 14:00); in theirs every tile was lit. Only this program's
     # cache entry changes.
     VICTORY_WAVE_PAIRED_FOR     = '1aa247ed3653b616'
+    # the title's motion blur left out by its first pass (CS_MotionBlurDownSample,
+    # four variants), so the later passes find no movement and blur nothing: it
+    # blurs by one frame's movement, so at 10 frames a second its smears are three
+    # times as long as at the console's 30 and break into blocks of an older
+    # picture on camera turns (ProjectLeonida/mandy 504ea0e41, voidopcode/vilocity
+    # a0aa988). Not part of the shader translation.
+    VICTORY_LEAVE_OUT           = '51e19585b4753814,aaabcd7a8ec90db8,9f3ecb8d133084bf,2a00e6082220d9a5'
     # the frame statistics line (fps, ms/frame) and the memory lines in the
     # log (VICTORY_BLOBS_LOG=1 adds the shaders that do not translate and
     # what the pipeline methods 0x1c8 and 0x218 are given, as base64)
@@ -202,6 +209,30 @@ if ($Turbo -and !$Safe) {
     # a present the driver refuses that way falls back for the rest of the
     # run. Without G-SYNC or FreeSync a frame may tear.
     $settings['VICTORY_TEARING'] = '1'
+    # The submitting thread waited 48 ms a frame for every flight to land (run
+    # 2026-11-28 10:00: "title memory read by a fill of upload memory"): the
+    # title copies a few hundred bytes of constants a frame into its ring, in
+    # the heap the skinning passes declare written as a whole, and fills a
+    # constant buffer from them. A small fill or copy at its place into bytes no
+    # shader wrote lately (or no flight declares) is the title's own and waits
+    # for nothing (ProjectLeonida/mandy: 88.5 -> 73.9 ms a frame; mean 116.8 ->
+    # 104.9 ms with the fill rule alone).
+    $settings['VICTORY_FILL_TITLE'] = '1'
+    $settings['VICTORY_PLACED_TITLE'] = '1'
+    # a faulting store of the title's into guarded memory done beside the guard,
+    # the block left read-only (mandy: -1.7 ms walking, -2.4 ms standing at 1080)
+    $settings['VICTORY_STORE_BESIDE'] = '1'
+    # console wave64 programs in the paired form (one host wave of 32 for a
+    # console wave of 64) before any other, as mandy names them for NVIDIA: the
+    # sun's tiled cascade shadows (2.5 -> 1.2-1.6 ms), the decals' tile
+    # classification 1f1fbd86759b3da2 (2.9 -> 0.03 ms), the decals' resolve
+    # (0.46 -> 0.07), the temporal resolves, the sun's shadow masks and the
+    # lights' clusters (approximate otherwise: a lit cap came out black), the
+    # decal heap's relocations (white blotches), particle emitters, and the
+    # water's tile list (edsuuu/VI-BR-PORT). Mandy's paired form is its own;
+    # this one is VI-BR-PORT's: if the picture breaks in turbo, the plain mode
+    # keeps the water's tile list alone.
+    $settings['VICTORY_WAVE_PAIRED_FOR'] = '1aa247ed3653b616,ae0deeafe219c15c,407eca669212d400,18d957e62926ed3e,5e3dd99e0f067aee,57f1b81de55c2842,02384a60fda6f2d0,339d476c267c03c7,39998898c90889b2,c042a10ed3428758,c85cb6bc1cd8e2ad,c80d02ddc38ef279,be6ce5d849d51127,922e1d0ee1e19a85,1f1fbd86759b3da2,0ffd3b911e35e7d0,71883e40620a567a,3c9d23fa83d63d43,4031c6c05fa7ec48,bc76c37f9fa3672b,0a5ecfee6b79e13b,d3e5b737ea7cc150,55d2bce91ec9abcc,f8f712930c606707,40bc5fd052acfdf4,294e7cdd91ebd1f1,b7953a05b189dfc1,a53a7977fe762268,be14e72d86362031,0a5d4f9047b3dce4,8dd8d739047fe557,12b0005a30bc18a9,2620618869072a85,eb9a057a81d18c42,89ed0b981f99573c,b2711644ca5566cc,0903802745985664,ce2378e5e8711aad,136986812880cead,3c196d81eca7ff15,acf14a70f37fb012,f79824724d8e2daf,f0aa2b1e79275592,c4183d3cbee28e8e,2e92491c2ae5472b'
     # (VICTORY_LAND_THREADS=6 was tried in run 2026-11-26 23:30: the landings
     # took as long as with the default 3, waiting on title memory that pages.)
     # (Neptune by Dolberth's smart copy-back, VICTORY_SMART_COPY_BACK=1, is
