@@ -241,23 +241,22 @@ if ($Turbo -and !$Safe) {
     # clocks up only takes its share (mandy measured +2 ms a frame with it on
     # a busy card).
     $settings['VICTORY_CARD_AWAKE'] = '0'
-    # console wave64 programs in the paired form (one host wave of 32 for a
-    # console wave of 64) before any other, as mandy names them for NVIDIA: the
-    # sun's tiled cascade shadows (2.5 -> 1.2-1.6 ms), the decals' tile
-    # classification 1f1fbd86759b3da2 (2.9 -> 0.03 ms), the decals' resolve
-    # (0.46 -> 0.07), the temporal resolves, the sun's shadow masks and the
-    # lights' clusters (approximate otherwise: a lit cap came out black), the
-    # decal heap's relocations (white blotches) and particle emitters. Mandy's
-    # paired form is its own; this one is VI-BR-PORT's: if the picture breaks
-    # in turbo, the plain mode has none of them. (Not 8dd8d739047fe557: paired
-    # it took 2.4 ms a dispatch against 1.8, run 2026-11-30 20:50.)
-    # And the water's two tiled light programs (CS_TransmissionVolumetrics_Tiled
-    # 5dc3b25986622949 and _LocalLights 6f225b641c5b0708), wave-wide otherwise,
-    # with group barriers in six branches: one dispatch of 6f225b641c5b0708
-    # took 59-72 ms of the card in run 2026-11-30 21:24 (13 ms on average where
-    # it ran). With the tile list right (VICTORY_WATER_TILE_SLOTS), VI-BR-PORT
-    # found every tile lit whatever form these two have.
-    $settings['VICTORY_WAVE_PAIRED_FOR'] = '5dc3b25986622949,6f225b641c5b0708,ae0deeafe219c15c,407eca669212d400,18d957e62926ed3e,5e3dd99e0f067aee,57f1b81de55c2842,02384a60fda6f2d0,339d476c267c03c7,39998898c90889b2,c042a10ed3428758,c85cb6bc1cd8e2ad,c80d02ddc38ef279,be6ce5d849d51127,922e1d0ee1e19a85,1f1fbd86759b3da2,0ffd3b911e35e7d0,71883e40620a567a,3c9d23fa83d63d43,4031c6c05fa7ec48,bc76c37f9fa3672b,0a5ecfee6b79e13b,d3e5b737ea7cc150,55d2bce91ec9abcc,f8f712930c606707,40bc5fd052acfdf4,294e7cdd91ebd1f1,b7953a05b189dfc1,a53a7977fe762268,be14e72d86362031,0a5d4f9047b3dce4,12b0005a30bc18a9,2620618869072a85,eb9a057a81d18c42,89ed0b981f99573c,b2711644ca5566cc,0903802745985664,ce2378e5e8711aad,136986812880cead,3c196d81eca7ff15,acf14a70f37fb012,f79824724d8e2daf,f0aa2b1e79275592,c4183d3cbee28e8e,2e92491c2ae5472b'
+    # The water's two tiled light programs (CS_TransmissionVolumetrics_Tiled
+    # 5dc3b25986622949 and _LocalLights 6f225b641c5b0708) in the paired form,
+    # wave-wide otherwise, with group barriers in six branches: one dispatch
+    # of 6f225b641c5b0708 took 59-72 ms of the card in run 2026-11-30 21:24,
+    # and it left the costliest programs paired.
+    # (Not the 44 programs ProjectLeonida/mandy names for its own paired form
+    # since run 2026-12-01 00:57: with them trees flickered and white blocks
+    # stood on glass indoors; among them are the temporal resolves, the
+    # screen-space rays and the depth mip scans, and this paired form is
+    # edsuuu/VI-BR-PORT's, not mandy's.)
+    $settings['VICTORY_WAVE_PAIRED_FOR'] = '5dc3b25986622949,6f225b641c5b0708'
+    # The distant windows' lights left out (VS/PS_DistantWindowEmissives and
+    # ...Deferred): their two indirect draws took 25-265 ms of the card a
+    # frame where the city is in view (37-65 on average; runs of 30 Nov and
+    # 1 Dec), the costliest of all. Far buildings' windows go unlit at night.
+    $settings['VICTORY_LEAVE_OUT'] = $settings['VICTORY_LEAVE_OUT'] + ',81749e9de9a48b7b,a09dcf112c9345a7,5661fc67ffeefd94,b611cae927f41d36'
     # (VICTORY_LAND_THREADS=6 was tried in run 2026-11-26 23:30: the landings
     # took as long as with the default 3, waiting on title memory that pages.)
     # (Neptune by Dolberth's smart copy-back, VICTORY_SMART_COPY_BACK=1, is
