@@ -1944,15 +1944,19 @@ mod state {
 
 fn count_draw() {
     DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(feature = "diagnostics")]
     TOTALS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Since the start, never reset (`crate::popwatch` takes the difference
 /// between two presented frames): draws of any kind, dispatches, indirect
-/// executions.
+/// executions. Diagnostics builds only: in others nothing reads them, and
+/// the list threads all counted into one cache line at every draw.
+#[cfg(feature = "diagnostics")]
 static TOTALS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
 /// See [`TOTALS`].
+#[cfg(feature = "diagnostics")]
 pub(crate) fn totals() -> [u64; 3] {
     TOTALS.each_ref().map(|t| t.load(std::sync::atomic::Ordering::Relaxed))
 }
@@ -1984,6 +1988,7 @@ extern "system" fn execute_indirect(
     count_offset: u64,
 ) {
     count_draw();
+    #[cfg(feature = "diagnostics")]
     TOTALS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let Some((stride, args)) = crate::signature::layout(signature) else {
         return;
@@ -2035,6 +2040,7 @@ pub(crate) fn take_indirect() -> u64 {
 static INDIRECT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn count_dispatch() {
     DISPATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(feature = "diagnostics")]
     TOTALS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 #[cfg(not(windows))]

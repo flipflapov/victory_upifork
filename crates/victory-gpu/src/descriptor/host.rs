@@ -1215,12 +1215,6 @@ impl TextureQueue {
         )
     }
 
-    /// When slot `index` began to wait, whether it waited for its memory, and
-    /// when a look last found that away.
-    fn since(&self, index: u32) -> Option<(u64, bool, u64)> {
-        self.slots.get(&index).map(|w| (w.since, w.waited || w.looks > 0 || w.mapped > 0, w.away))
-    }
-
     fn remove(&mut self, index: u32) {
         self.take_out(index);
     }
@@ -1451,10 +1445,6 @@ fn raw_range(size: u64, offset: u64, len: u64) -> (Option<RawRange>, Option<Cut>
 // Since launch, in Cut order: past the end, shortened, sub-dword, unaligned.
 static RAW_SRV_CUTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 static RAW_UAV_CUTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
-
-pub(crate) fn raw_view_counts() -> [[u64; 4]; 2] {
-    [&RAW_SRV_CUTS, &RAW_UAV_CUTS].map(|cuts| cuts.each_ref().map(|n| n.load(Ordering::Relaxed)))
-}
 
 fn raw_view_range(
     buffer: &ID3D12Resource,
@@ -2226,14 +2216,6 @@ impl HostHeap {
             .filter(|(_, w)| w.due <= frame)
             .map(|(&index, w)| (index, w.mapped > 0 || w.checked.2 != 0))
             .collect()
-    }
-
-    /// The texture view of title slot `index` (as handed out with `write`)
-    /// was brought up to date: due again from frame `again` (uploaded with
-    /// that many bytes of its memory there, not all), or not until the
-    /// slot is written again.
-    pub(crate) fn texture_slot_since(&self, index: u32) -> Option<(u64, bool, u64)> {
-        self.textures.lock().unwrap_or_else(|e| e.into_inner()).since(index)
     }
 
     /// The texture view of title slot `index` (as handed out with `write`)

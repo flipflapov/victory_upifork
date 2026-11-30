@@ -490,8 +490,6 @@ void raise(uint3 at : SV_DispatchThreadID) {
 const CELLS: u64 = 64 * 36;
 const CELL_BYTES: u64 = (2 * CELLS + 1) * 16;
 const POINT_BYTES: u64 = 160 * 90 * 48;
-/// Where the slow mean is among the cells (float4s).
-pub(crate) const CELLS_AT: u32 = CELLS as u32;
 
 struct Pass {
     root: ID3D12RootSignature,
@@ -559,15 +557,6 @@ fn pass() -> Option<&'static Pass> {
     .as_ref()
 }
 
-/// The probe's sums and the cells (with the slow mean), once the passes are
-/// made and the stand-in is on.
-pub(crate) fn probe_buffers() -> Option<(ID3D12Resource, ID3D12Resource)> {
-    if !on() {
-        return None;
-    }
-    pass().map(|p| (p.stats.clone(), p.cells.clone()))
-}
-
 fn uav_barrier(list: &ID3D12GraphicsCommandList) {
     let barrier = D3D12_RESOURCE_BARRIER { Type: D3D12_RESOURCE_BARRIER_TYPE_UAV, ..Default::default() };
     // SAFETY: an open list; the barrier names no resource.
@@ -632,7 +621,8 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
     words[9] = most.to_bits();
     words[15] = least.to_bits();
     words[10] = air().to_bits();
-    words[11] = u32::from(crate::lightprobe::on());
+    // (the light probe's switch, which nothing reads any more: off)
+    words[11] = 0;
     words[12] = settle().map_or(0.0, |s| s.jump).to_bits();
     words[13] = settle().map_or(0.0, |s| s.fresh).to_bits();
     words[14] = (frame_ms(role) / 1000.0).to_bits();
