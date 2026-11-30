@@ -3206,7 +3206,8 @@ impl<'a> Lower<'a> {
     /// when its signature lacks one), its bit in the host's dword, and a
     /// discard when it is clear.
     fn pixel_mask(&mut self) -> Result<(), Why> {
-        // (This tree's pixel programs do not ask for the early depth test, so there is none to drop.)
+        // (A discarded pixel must not write depth: the masked twin tests late.)
+        self.s.flags &= !flags::EARLY_DEPTH;
         if !self.s.inputs.iter().any(|e| e.kind == 3) {
             let row = self
                 .s
