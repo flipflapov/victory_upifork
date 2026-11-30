@@ -269,6 +269,13 @@ if ($Turbo -and !$Safe) {
     # of the submitting thread there).
     $settings['VICTORY_UPSCALER'] = '6'
     $settings['VICTORY_CARD_TOUCHED'] = '1'
+    # The title's physical pages in sections of 16 MiB, not one section of
+    # 6.1 GiB: the host walks a section's views (hundreds of thousands)
+    # under its lock for each page it moves, and every map and unmap of the
+    # title's waits for it. ProjectLeonida/mandy (6 cores, walking): title
+    # memory held for mapping changes 43 -> 9 ms a frame, the frame 111.6 ->
+    # 94.4 ms on average (after Op-lite/OP-lite, vilocity, VIctory-NVIDIA).
+    $settings['VICTORY_SECTION_MB'] = '16'
     # The water's two tiled light programs (CS_TransmissionVolumetrics_Tiled
     # 5dc3b25986622949 and _LocalLights 6f225b641c5b0708) in the paired form,
     # wave-wide otherwise, with group barriers in six branches: one dispatch
