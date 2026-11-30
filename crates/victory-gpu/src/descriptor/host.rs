@@ -3427,12 +3427,15 @@ impl HostHeap {
     pub(crate) fn make_at(&self, index: u32, view: &View) {
         let kept = make_twinned(view, self.at(index), self.twin(index));
         let bias = take_twin_bias();
+        // The stride word (with the twin's bias) before the slot is put:
+        // a reader that finds the slot finds its bias (ProjectLeonida/mandy
+        // de66085aa).
+        self.write_stride(index, if kept.is_some() { with_twin_bias(view_stride_word(view), bias) } else { 0 });
         if kept.is_none() {
             null_for(view, self.at(index));
         }
         self.put(index);
         self.twin_made(index, kept.is_some() && twinned(view));
-        self.write_stride(index, if kept.is_some() { with_twin_bias(view_stride_word(view), bias) } else { 0 });
         self.keep(index, kept.flatten());
     }
 
@@ -3779,6 +3782,9 @@ impl HostHeap {
             SizeInBytes: if gpu.is_multiple_of(256) { constant_bytes(size).min(((width - offset) & !255) as u32) } else { 0 },
         };
         let cbv = if cbv.SizeInBytes == 0 { D3D12_CONSTANT_BUFFER_VIEW_DESC::default() } else { cbv };
+        // No stride and no bias left from the view the slot held before
+        // (a dynamic slot is used again; ProjectLeonida/mandy de66085aa).
+        self.write_stride(index, 0);
         // SAFETY: slots of our heaps; the ranges lie in the live buffer (a
         // zero location makes a null constant buffer view).
         unsafe {
@@ -4060,6 +4066,11 @@ impl HostHeap {
                 make_twinned(&view, self.at(index), self.twin(index))
             };
             let bias = take_twin_bias();
+            if kept.is_some() && bias != 0 {
+                // (`note_buffer` wrote the word without it: written before
+                // the slot is put.)
+                self.write_stride(index, with_twin_bias(view_stride_word(&view), bias));
+            }
             if kept.is_none() && !self.sampler {
                 null_for(&view, self.at(index));
             }
@@ -4067,10 +4078,6 @@ impl HostHeap {
                 self.put(index);
             }
             self.twin_made(index, kept.is_some() && twinned(&view));
-            if kept.is_some() && bias != 0 {
-                // (`note_buffer` wrote the word without it.)
-                self.write_stride(index, with_twin_bias(view_stride_word(&view), bias));
-            }
             self.keep(index, kept.flatten());
             self.quick_is(index, if later { 0 } else { key });
             drop(held);
@@ -4524,7 +4531,10 @@ fn settle_twin(twin: D3D12_CPU_DESCRIPTOR_HANDLE, start: u64, bytes: u32, by: u3
     if by == 0 || (beside(twin) && move_raw(twin, start, bytes, by)) {
         return;
     }
-    if twin_bias() && by < 16 && by < bytes {
+    // A bias of whole dwords only: raw loads, stores and atomics take
+    // offsets of 4 bytes (a sub-dword view, an odd R16 or R8 element, is
+    // made null; ProjectLeonida/mandy de66085aa).
+    if twin_bias() && by < 16 && by.is_multiple_of(4) && by < bytes {
         TWINS[3].fetch_add(1, Relaxed);
         TWIN_BIAS.with(|b| b.set(by));
     } else {
@@ -4600,11 +4610,11 @@ fn twin_window(format: DXGI_FORMAT, first: u64, count: u32, stride: u32, raw: bo
     if end <= start {
         return None;
     }
-    let dwords = u32::try_from((end - from) / 4).ok()?;
+    let bytes = u32::try_from(end - from).ok()?;
     if from != start {
         TWINS[1].fetch_add(1, Relaxed);
     }
-    Some((from / 4, dwords, (start - from) as u32))
+    Some((from / 4, bytes / 4, (start - from) as u32))
 }
 
 fn buffer_srv(
