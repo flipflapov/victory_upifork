@@ -246,6 +246,9 @@ pub fn run(
     victory_loader::set_before_thread_shutdown(victory_hle::known_pipelines::flush);
     victory_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     victory_hle::runtime::use_console_timers();
+    if let Some(bindings) = victory_hle::modules::gameinput::init_bindings() {
+        println!("bindings       {}", bindings.display());
+    }
     #[cfg(feature = "diagnostics")]
     diagnostics(&image, &cfg);
     let late = LateDlls {

@@ -96,6 +96,14 @@ pub extern "system" fn UnregisterAppConstrainedChangeNotification(registration: 
 /// The window procedure a title window had before ours.
 const TITLE_PROC: PCWSTR = w!("victory.wndproc");
 
+/// True while the user is dragging or resizing the window from its non-client area,
+/// so cursor recentering pauses until the drag finishes (`f71c8b92`).
+static MOUSE_DRAGGING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn mouse_dragging() -> bool {
+    MOUSE_DRAGGING.load(Ordering::Relaxed)
+}
+
 pub extern "system" fn CreateWindowExW(
     ex_style: u32,
     class: PCWSTR,
@@ -372,6 +380,20 @@ extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if message == wm::WM_SETCURSOR
+        && (lparam as u16) == wm::HTCLIENT as u16
+        && super::gameinput::mnk::enabled()
+        && !super::gameinput::pads_only()
+        && !mouse_dragging()
+        && unsafe { wm::GetForegroundWindow() } == hwnd
+    {
+        unsafe { wm::SetCursor(std::ptr::null_mut()) };
+        return 1;
+    }
+    if message == wm::WM_MOUSEWHEEL && !super::gameinput::pads_only() {
+        // The wheel as WheelUp / WheelDown in the mouse and keyboard bindings.
+        super::gameinput::mnk::wheel_scroll(hwnd, ((wparam >> 16) as u16 as i16).into());
+    }
     // A user close (close button, Alt+F4, window or taskbar menu); a
     // console title never sees one, nor a WM_CLOSE from it.
     if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_CLOSE as usize {
@@ -405,6 +427,22 @@ extern "system" fn window_proc(
     // menu. The mouse still opens it from the title bar.
     if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_KEYMENU as usize {
         return 0;
+    }
+    // Record mouse buttons on the window thread so the 8 ms poll never misses a click
+    // and LT+RT (RMB+LMB) can be held together (`9727c6cf`).
+    let _ = super::gameinput::mnk::note_button(message, wparam);
+    match message {
+        wm::WM_KILLFOCUS | wm::WM_NCDESTROY => {
+            MOUSE_DRAGGING.store(false, Ordering::Relaxed);
+            super::gameinput::mnk::forget_buttons();
+        }
+        wm::WM_ENTERSIZEMOVE | wm::WM_NCLBUTTONDOWN => {
+            MOUSE_DRAGGING.store(true, Ordering::Relaxed);
+        }
+        wm::WM_EXITSIZEMOVE | wm::WM_LBUTTONDOWN => {
+            MOUSE_DRAGGING.store(false, Ordering::Relaxed);
+        }
+        _ => {}
     }
     // SAFETY: the procedure `hook` stored, called the way the system would.
     unsafe {
