@@ -154,6 +154,26 @@ $settings = [ordered]@{
     # 1 Dec, turbo and safe; VIctory-NVIDIA 05d1c5641 saw the same and ended
     # it with its folded form). The grass pass translates in the first form
     # and is not named. Only these programs' cache entries change.
+    # The game's own quality settings in its code, byte-checked against
+    # 1.0.2.1 and left alone on any other build (ToLIManl/VIctory-Hydra's
+    # engine knobs, its Play-VIctory.cmd set): world LOD at 0.25 (287 m; the
+    # Series S stock 0.50), small far objects culled from 4.5, vehicle LOD
+    # bias 1.5, shadow maps 1024 px, volumetrics 128 px and tier 0, trees at
+    # medium without tessellation, no grass or alpha-tinted shadows, low
+    # tessellation. On an RTX 3060 with a Ryzen 5 5600X it took draws from
+    # 4,069 to 2,369 a frame and the median from 17.4 to 21.7 fps; here each
+    # draw costs the threads that translate lists ~87 us (run 2026-12-01).
+    VICTORY_LOD_SCALE           = '0.25'
+    VICTORY_SMALL_CULL          = '4.5'
+    VICTORY_VEHICLE_LOD_BIAS    = '1.5'
+    VICTORY_LOW_SHADOWS         = '1024'
+    VICTORY_LOW_VOLUMETRIC      = '1'
+    VICTORY_VOLUMETRIC_QUALITY  = '0'
+    VICTORY_TREE_TESS           = '0'
+    VICTORY_TREE_QUALITY        = 'med'
+    VICTORY_GRASS_SHADOWS       = '0'
+    VICTORY_SHADOW_EXTRAS       = '0'
+    VICTORY_TESS_LOW            = '1'
     VICTORY_WAVE_PAIRED_FOR     = '55679a0547649d0b,7c9a6a83826cdfac,21f7ad7863620328,89d08e561897d4e5,17af15c4015cb4b6,fdd56d97a806bcca,42f717f1b4d18e94,1c4b3c0547e3e6fa'
     VICTORY_SHADER_SAVE_NAMES   = 'DistantWindow,DistantLight,Tree,Foliage,Grass,Plant,Imposter,BatchCull,DepthPyramid,Visibility,PackInstances,LodBlend,DrawBatch,BatchReadback,CullMask,CulledMeshlet,AllocBatch,InstanceRotation'
     # the frame statistics line (fps, ms/frame) and the memory lines in the
