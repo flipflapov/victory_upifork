@@ -47,6 +47,10 @@ pub(crate) fn is_captured() -> bool {
     CAPTURED.load(Relaxed)
 }
 
+pub(crate) fn latched_button(vk: u8) -> bool {
+    latched(vk)
+}
+
 fn latched(vk: u8) -> bool {
     LATCHED.load(Relaxed) & (1 << vk) != 0
 }
@@ -375,9 +379,26 @@ fn bound_controls(b: &Bindings) -> Vec<(PadControl, Vec<u8>)> {
 }
 
 /// The `(virtual_key, button_bit)` pairs from `bindings.ini`, or `None` if disabled.
-#[allow(dead_code)]
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) fn bound_buttons() -> Option<Vec<(u8, u32)>> {
     config().map(|b| b.buttons.clone())
+}
+
+/// Polls any queued `WheelUp` / `WheelDown` bindings into button bits for the native mouse path.
+pub(crate) fn sample_wheel_buttons() -> u32 {
+    let Some(b) = config() else {
+        return 0;
+    };
+    static START: OnceLock<Instant> = OnceLock::new();
+    let now = Instant::now();
+    let ms = now.duration_since(*START.get_or_init(|| now)).as_millis() as u64;
+    let Some(wheel_key) = wheel().poll(ms) else {
+        return 0;
+    };
+    b.buttons
+        .iter()
+        .filter(|&&(vk, _)| vk == wheel_key)
+        .fold(0, |v, &(_, bit)| v | bit)
 }
 
 pub(crate) fn enabled() -> bool {

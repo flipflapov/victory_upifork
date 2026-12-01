@@ -17,7 +17,7 @@ use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
-use victory_core::pad::PadControl;
+use victory_core::pad::{PadControl, fallback_key};
 
 use super::xasync::{E_INVALIDARG, E_NOTIMPL};
 use super::xgameruntime::{HRESULT, S_OK};
@@ -26,6 +26,10 @@ use crate::{HleExport, HleModule};
 #[cfg(windows)]
 #[path = "mnk.rs"]
 pub(super) mod mnk;
+
+#[path = "native_mouse.rs"]
+mod native_mouse;
+pub use native_mouse::*;
 
 /// The documented errors.
 pub const DEVICE_DISCONNECTED: HRESULT = 0x838A_0001_u32 as i32;
@@ -252,6 +256,26 @@ pub fn prompt_keys() -> Option<Vec<(PadControl, Vec<u8>)>> {
     None
 }
 
+#[cfg(windows)]
+use crate::mousehook::VehicleSeat;
+#[cfg(not(windows))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum VehicleSeat {
+    #[default]
+    None,
+    Driver,
+    AircraftPilot,
+    Passenger,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct PadOverlay {
+    pad: PadState,
+    lt_override: Option<f32>,
+    rt_override: Option<f32>,
+    seat: VehicleSeat,
+}
+
 /// Host input, or a fake in tests.
 trait Source: Send {
     /// The pad in host slot `slot`, `None` when the slot is empty.
@@ -262,12 +286,133 @@ trait Source: Send {
     fn mouse(&mut self) -> MouseState {
         MouseState::default()
     }
-    /// Mouse-and-keyboard virtual pad from `bindings.ini` (`mnk::sample()` on Windows).
+    /// Mouse-and-keyboard virtual pad from `bindings.ini` (`mnk::sample()` on Windows
+    /// when `VICTORY_NATIVE_MOUSE=0`).
     fn mnk_pad(&mut self) -> Option<PadState> {
         None
     }
+    /// Native mouse overlay (gameplay triggers, radial wheel, pause menu / map mouse).
+    fn overlay(&mut self, _pads: &[Option<PadState>; PADS], _keys: &[KeyState]) -> PadOverlay {
+        PadOverlay::default()
+    }
     /// Motor speeds: low frequency (left), high frequency (right).
     fn rumble(&mut self, slot: usize, low: u16, high: u16);
+}
+
+/// Where the stand-in pad's letters sit on a US layout (set-1 scan code -> letter).
+const LETTER_POSITIONS: [(u32, u8); 17] = [
+    (0x10, b'Q'),
+    (0x11, b'W'),
+    (0x12, b'E'),
+    (0x13, b'R'),
+    (0x15, b'Y'),
+    (0x17, b'I'),
+    (0x1E, b'A'),
+    (0x1F, b'S'),
+    (0x20, b'D'),
+    (0x21, b'F'),
+    (0x23, b'H'),
+    (0x24, b'J'),
+    (0x25, b'K'),
+    (0x26, b'L'),
+    (0x2C, b'Z'),
+    (0x2D, b'X'),
+    (0x2E, b'C'),
+];
+
+fn pad_key(key: &KeyState) -> u8 {
+    match LETTER_POSITIONS.iter().find(|(scan, _)| *scan == key.scan_code) {
+        Some(&(_, letter)) => letter,
+        None if key.virtual_key.is_ascii_uppercase() => 0,
+        None => key.virtual_key,
+    }
+}
+
+/// Matches a `bindings.ini` virtual key against a `KeyState` (including generic modifier
+/// VKs `0x10`/`0x11`/`0x12` against left/right modifier keys `0xA0`..=`0xA5`).
+fn key_matches_bound(k: &KeyState, bound_vk: u8) -> bool {
+    match bound_vk {
+        0x10 => matches!(k.virtual_key, 0x10 | 0xA0 | 0xA1),
+        0x11 => matches!(k.virtual_key, 0x11 | 0xA2 | 0xA3),
+        0x12 => matches!(k.virtual_key, 0x12 | 0xA4 | 0xA5),
+        _ => pad_key(k) == bound_vk || k.virtual_key == bound_vk,
+    }
+}
+
+fn vk_is_rebound(bound: &[(u8, u32)], fallback_vk: u8) -> bool {
+    bound.iter().any(|&(bvk, _)| match bvk {
+        0x10 => matches!(fallback_vk, 0x10 | 0xA0 | 0xA1),
+        0x11 => matches!(fallback_vk, 0x11 | 0xA2 | 0xA3),
+        0x12 => matches!(fallback_vk, 0x12 | 0xA4 | 0xA5),
+        _ => bvk == fallback_vk,
+    })
+}
+
+/// Keyboard stand-in gamepad for the native mouse path: uses `bindings.ini` buttons
+/// (`ba69a9b6`, e.g. `F = Y` enter/exit vehicle, `Shift = A`, `Space = X`, `Tab = LB`,
+/// `Q = RB`, `Ctrl = LS`) and maps W/S to RT/LT throttle/brake when driving.
+fn fallback_for_seat(keys: &[KeyState], seat: VehicleSeat) -> PadState {
+    let on_key = |vk: u8| -> f32 {
+        if keys.iter().any(|k| pad_key(k) == vk || k.virtual_key == vk) {
+            1.0
+        } else {
+            0.0
+        }
+    };
+    let on = |control| on_key(fallback_key(control));
+    let driving = seat == VehicleSeat::Driver;
+    #[cfg(all(windows, not(test)))]
+    let bound = mnk::bound_buttons();
+    #[cfg(not(all(windows, not(test))))]
+    let bound: Option<Vec<(u8, u32)>> = None;
+    let rebound = |vk: u8| bound.as_ref().is_some_and(|b| vk_is_rebound(b, vk));
+    let buttons = FALLBACK_BUTTONS
+        .iter()
+        .filter(|&&(vk, _)| {
+            !(driving && matches!(vk, 0xA0..=0xA3)) && !rebound(vk) && on_key(vk) != 0.0
+        })
+        .fold(0, |all, (_, bit)| all | bit);
+    let buttons = bound.iter().flatten().fold(buttons, |all, &(vk, bit)| {
+        if !(driving && matches!(vk, 0x10 | 0x11 | 0xA0..=0xA3))
+            && keys.iter().any(|k| key_matches_bound(k, vk))
+        {
+            all | bit
+        } else {
+            all
+        }
+    });
+    let (left_trigger, right_trigger, left_y) = if driving {
+        (
+            on(PadControl::LeftTrigger).max(on(PadControl::LeftStickDown)),
+            on(PadControl::RightTrigger).max(on(PadControl::LeftStickUp)),
+            on_key(0xA0) - on_key(0xA2),
+        )
+    } else {
+        (
+            on(PadControl::LeftTrigger),
+            on(PadControl::RightTrigger),
+            on(PadControl::LeftStickUp) - on(PadControl::LeftStickDown),
+        )
+    };
+    PadState {
+        buttons,
+        left_trigger,
+        right_trigger,
+        left_x: on(PadControl::LeftStickRight) - on(PadControl::LeftStickLeft),
+        left_y,
+        right_x: on(PadControl::RightStickRight) - on(PadControl::RightStickLeft),
+        right_y: on(PadControl::RightStickUp) - on(PadControl::RightStickDown),
+    }
+}
+
+fn apply_trigger_overrides(mut pad: PadState, lt: Option<f32>, rt: Option<f32>) -> PadState {
+    if let Some(v) = lt {
+        pad.left_trigger = v;
+    }
+    if let Some(v) = rt {
+        pad.right_trigger = v;
+    }
+    pad
 }
 
 fn fallback(keys: &[KeyState], mouse: MouseState) -> PadState {
@@ -564,6 +709,11 @@ fn now() -> u64 {
     START.elapsed().as_micros() as u64
 }
 
+/// Monotonic microsecond clock shared with [`crate::mousehook`].
+pub fn monotonic_us() -> u64 {
+    now()
+}
+
 impl Hub {
     fn new(source: Box<dyn Source>, one_pad: bool) -> &'static Hub {
         let hub = Box::into_raw(Box::new(Hub {
@@ -611,14 +761,18 @@ impl Hub {
 
     /// Reads the host once; device callbacks run on the calling thread.
     fn poll(&self) {
-        let (pads, keys, mouse, mnk_pad) = {
+        let (pads, keys, mouse, mnk_pad, overlay) = {
             let mut source = lock(&self.source);
             let pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
-            (pads, source.keys(), source.mouse(), source.mnk_pad())
+            let keys = source.keys();
+            let mouse = source.mouse();
+            let mnk_pad = source.mnk_pad();
+            let overlay = source.overlay(&pads, &keys);
+            (pads, keys, mouse, mnk_pad, overlay)
         };
         let events = self
             .state()
-            .poll(&self.devices, self.one_pad, pads, keys, mouse, mnk_pad);
+            .poll(&self.devices, self.one_pad, pads, keys, mouse, mnk_pad, overlay);
         self.deliver(events);
     }
 
@@ -658,6 +812,7 @@ impl Hub {
 }
 
 impl State {
+    #[allow(clippy::too_many_arguments)]
     fn poll(
         &mut self,
         devices: &[Device; DEVICES],
@@ -666,14 +821,27 @@ impl State {
         keys: Vec<KeyState>,
         mouse: MouseState,
         mnk_pad: Option<PadState>,
+        overlay: PadOverlay,
     ) -> Vec<Event> {
         let now = now();
         let mut events = std::mem::take(&mut self.pending);
         let pads_only = pads_only();
         let kb = if pads_only {
             PadState::default()
+        } else if let Some(mnk) = mnk_pad {
+            mnk
+        } else if !cfg!(test) && native_mouse_enabled() {
+            apply_trigger_overrides(
+                merged(fallback_for_seat(&keys, overlay.seat), overlay.pad),
+                overlay.lt_override,
+                overlay.rt_override,
+            )
         } else {
-            mnk_pad.unwrap_or_else(|| fallback(&keys, mouse))
+            apply_trigger_overrides(
+                merged(fallback(&keys, mouse), overlay.pad),
+                overlay.lt_override,
+                overlay.rt_override,
+            )
         };
         let xinput_active = pads.iter().flatten().any(pad_is_active);
         let kbm_active = !pads_only && (!keys.is_empty() || pad_is_active(&kb));
@@ -684,7 +852,11 @@ impl State {
         }
         let kb_device = (!pads_only).then_some(Value::Keys(keys));
         if one_pad {
-            let pad = pads.into_iter().flatten().fold(kb, merged);
+            let pad = apply_trigger_overrides(
+                pads.into_iter().flatten().fold(kb, merged),
+                overlay.lt_override,
+                overlay.rt_override,
+            );
             self.update(devices, FALLBACK, Some(Value::Pad(pad)), now, &mut events);
             self.update(devices, KEYBOARD, kb_device, now, &mut events);
             return events;
@@ -695,7 +867,11 @@ impl State {
             // (e.g. sitting idle on the desk), active keyboard/mouse input
             // still drives the first connected gamepad slot without hiding the pad.
             if let Some(Some(first)) = pads.iter_mut().find(|p| p.is_some()) {
-                *first = merged(*first, kb);
+                *first = apply_trigger_overrides(
+                    merged(*first, kb),
+                    overlay.lt_override,
+                    overlay.rt_override,
+                );
             }
         }
         for (slot, pad) in pads.into_iter().enumerate() {
@@ -1271,9 +1447,11 @@ extern "system" fn key_state(this: *const Reading, count: u32, out: *mut KeyStat
 static GAMEPAD_READS: AtomicU64 = AtomicU64::new(0);
 
 extern "system" fn gamepad_state(this: *const Reading, out: *mut PadState) -> bool {
-    match &reading(this).value {
+    let r = reading(this);
+    match &r.value {
         Value::Pad(state) if !out.is_null() => {
             GAMEPAD_READS.fetch_add(1, Ordering::Relaxed);
+            native_mouse::PAD_DELIVERED_TS.fetch_max(r.timestamp, Ordering::Relaxed);
             // SAFETY: checked non-null.
             unsafe { out.write(*state) };
             true
@@ -1454,10 +1632,20 @@ mod host {
         }
 
         fn mnk_pad(&mut self) -> Option<PadState> {
-            if super::pads_only() {
+            // In native mouse mode, raw-input aiming owns the cursor and `fallback_for_seat`
+            // + `overlay` drive buttons/triggers; `mnk::sample` is only used when
+            // `VICTORY_NATIVE_MOUSE=0`.
+            if super::pads_only() || super::native_mouse_enabled() {
                 return None;
             }
             super::mnk::sample()
+        }
+
+        fn overlay(&mut self, pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> PadOverlay {
+            if super::pads_only() {
+                return PadOverlay::default();
+            }
+            super::native_mouse::sample_overlay(focused_window(), pads, keys)
         }
 
         fn rumble(&mut self, slot: usize, low: u16, high: u16) {
@@ -1515,14 +1703,20 @@ mod host {
             .collect()
     }
 
-    /// The foreground window is one of ours (the title's or our fallback).
-    fn focused() -> bool {
+    /// Returns the foreground window if it belongs to our process.
+    fn focused_window() -> Option<windows_sys::Win32::Foundation::HWND> {
         let mut process = 0;
         // SAFETY: plain queries; a null window gives process 0.
         unsafe {
-            GetWindowThreadProcessId(GetForegroundWindow(), &mut process);
-            process == GetCurrentProcessId()
+            let hwnd = GetForegroundWindow();
+            GetWindowThreadProcessId(hwnd, &mut process);
+            (!hwnd.is_null() && process == GetCurrentProcessId()).then_some(hwnd)
         }
+    }
+
+    /// The foreground window is one of ours (the title's or our fallback).
+    fn focused() -> bool {
+        focused_window().is_some()
     }
 
     #[test]
