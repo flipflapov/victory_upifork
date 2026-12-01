@@ -1223,12 +1223,20 @@ fn notify_window_cursor(hwnd: windows_sys::Win32::Foundation::HWND) {
     }
 }
 
+/// Whether the captured cursor is held inside the window (`VICTORY_MOUSE_CLIP=0`:
+/// not; mouse look still works, the cursor may leave the window. User 12-01:
+/// "make the mouse lock optional").
+fn mouse_clip() -> bool {
+    static ON: LazyLock<bool> = LazyLock::new(|| std::env::var_os("VICTORY_MOUSE_CLIP").is_none_or(|v| v != "0"));
+    *ON
+}
+
 #[cfg(windows)]
 pub fn refresh_cursor_clip(hwnd: windows_sys::Win32::Foundation::HWND) {
     use windows_sys::Win32::Foundation::{POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, GetClientRect};
-    if !mouse_captured() || hwnd.is_null() {
+    if !mouse_captured() || hwnd.is_null() || !mouse_clip() {
         return;
     }
     let mut rect = RECT::default();
