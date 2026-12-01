@@ -9316,11 +9316,38 @@ impl Batch {
         let mut spans = spans;
         // (Renderer port #6: on the threads beside, whatever their number.)
         let many = spans.len() > FEW || crate::watch::port_guard_plan() && spans.len() + due.len() >= 4;
-        if !many {
+        {
             let _known = crate::timeline::span("refreshes in front: those known to copy nothing");
             #[cfg(feature = "diagnostics")]
             let all = spans.len();
-            spans.retain(|(shadow, from, to)| !shadow.nothing_new(*from, *to - *from));
+            if !many {
+                spans.retain(|(shadow, from, to)| !shadow.nothing_new(*from, *to - *from));
+            } else {
+                // Very many (or port 6): looked at on all threads, and left out
+                // before the write watch is asked ahead, so that asking takes in
+                // only what may copy (tshadofr/Leila 0030: 6,516 of a frame's
+                // 7,593 refreshes copied nothing, RTX 2060 SUPER).
+                use std::sync::atomic::AtomicBool;
+                let n = spans.len();
+                let shared = std::sync::Arc::new(std::mem::take(&mut spans));
+                let nothing: std::sync::Arc<Vec<AtomicBool>> = std::sync::Arc::new((0..n).map(|_| AtomicBool::new(false)).collect());
+                {
+                    let (shared, nothing) = (shared.clone(), nothing.clone());
+                    crate::shadow::wide_each(n, move |i| {
+                        let (shadow, from, to) = &shared[i];
+                        if shadow.nothing_new(*from, *to - *from) {
+                            nothing[i].store(true, Ordering::Relaxed);
+                        }
+                    });
+                }
+                spans = std::sync::Arc::try_unwrap(shared).unwrap_or_else(|s| (*s).clone());
+                let mut at = 0;
+                spans.retain(|_| {
+                    let keep = !nothing[at].load(Ordering::Relaxed);
+                    at += 1;
+                    keep
+                });
+            }
             #[cfg(feature = "diagnostics")]
             FLUSHES[2].fetch_add((all - spans.len()) as u64, Ordering::Relaxed);
         }
@@ -9338,11 +9365,6 @@ impl Batch {
                 return;
             };
             let (shadow, from, to) = &spans[i];
-            if many && shadow.nothing_new(*from, *to - *from) {
-                #[cfg(feature = "diagnostics")]
-                FLUSHES[2].fetch_add(1, Ordering::Relaxed);
-                return;
-            }
             Self::update(shadow, *from, *to);
         });
         if ahead {
