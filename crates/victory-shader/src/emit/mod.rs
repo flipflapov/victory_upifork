@@ -671,12 +671,40 @@ pub fn emit(
                 }
             }
             match again {
-                Ok((shader, wave)) if wave != Some(64) => Ok(shader),
+                Ok((shader, wave)) if wave != Some(64) => {
+                    note_form("paired, last");
+                    Ok(shader)
+                }
                 _ => r,
             }
         }
         _ => r,
     }
+}
+
+thread_local! {
+    /// The form of a console wave64 program on 32-lane host waves the last translation on this
+    /// thread took past the first (empty: the first, or none), for the log ([`take_last_form`]).
+    static LAST_FORM: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+fn note_form(what: &str) {
+    LAST_FORM.with(|f| {
+        let mut f = f.borrow_mut();
+        f.clear();
+        f.push_str(what);
+    });
+}
+
+/// The form the last translation on this thread took when it was not the first one tried
+/// (`"paired, named"`, `"local waves (idiom), without early-outs"`, ...), and clears it: for
+/// the line that says a shader was translated, so a log tells which programs a 32-lane host
+/// runs in which form without `VICTORY_WAVE_WHY`.
+pub fn take_last_form() -> Option<String> {
+    LAST_FORM.with(|f| {
+        let f = std::mem::take(&mut *f.borrow_mut());
+        (!f.is_empty()).then_some(f)
+    })
 }
 
 /// What [`emit`] refuses a console wave64 program with when no form fits 32-lane host waves.
@@ -693,6 +721,7 @@ fn emit_forms(
 ) -> Result<HostShader, ShaderError> {
     // (what an earlier program's lowering on this thread left behind)
     lower::take_needs();
+    note_form("");
     // A program named in `VICTORY_WAVE_PAIRED_FOR` ([`with_paired_first`]) tries the paired form
     // before any other, the exact ones included: a form the chain counts as exact may still be
     // the wrong one for it. The water's tile list (`CS_TransmissionVolumetrics_GenerateTiles`,
@@ -710,7 +739,10 @@ fn emit_forms(
             }
         }
         match again {
-            Ok((shader, wave)) if wave != Some(64) => return Ok(shader),
+            Ok((shader, wave)) if wave != Some(64) => {
+                note_form("paired, named");
+                return Ok(shader);
+            }
             Ok(_) => {}
             // (the other forms are tried, as before)
             Err(_) => {}
@@ -733,6 +765,9 @@ fn emit_forms(
     if stuck && native.stage == HwStage::Cs && native.wave64 && lower::host_max_wave() == 32 {
         let why = std::env::var_os("VICTORY_WAVE_WHY").is_some();
         let report = |what: &str, r: &Result<(HostShader, Option<u32>), ShaderError>| {
+            if matches!(r, Ok((_, wave)) if *wave != Some(64)) {
+                note_form(what);
+            }
             if why {
                 match r {
                     Ok((_, wave)) => eprintln!("WAVE64-RETRY {what}: wave {wave:?}"),

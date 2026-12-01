@@ -141,7 +141,21 @@ $settings = [ordered]@{
     # b5d12f26, 34ceddaa; given to every program that asks, the picture broke
     # there, so it is named). Only this program's cache entry changes.
     VICTORY_EARLY_DEPTH_FOR     = 'd16aa6328e7f5025'
-    VICTORY_SHADER_SAVE_NAMES   = 'DistantWindow,DistantLight,Tree,Foliage,Grass,Plant,Imposter'
+    # The title's instance culling passes (CS_*_BatchCull_c47eb2b0: trees and
+    # their impostors, props, props without a cull, the simple ones, the
+    # SLODs) in the paired form: one 32-lane host wave runs a whole console
+    # wave of 64. They append the instances they keep with the allocation idiom
+    # (a bit count, an atomic add by one lane, v_mbcnt) inside lane branches
+    # and keep the 64-bit lane mask as data; the four tree passes took the
+    # local-waves form, each half wave on its own (offline, the containers of
+    # run 2026-11-30), as the water's tile list did when whole tiles of open
+    # water stayed dark (edsuuu/VI-BR-PORT cf3394b6). In that form trees and
+    # some objects were drawn a frame and gone the next in every mode (runs of
+    # 1 Dec, turbo and safe; VIctory-NVIDIA 05d1c5641 saw the same and ended
+    # it with its folded form). The grass pass translates in the first form
+    # and is not named. Only these programs' cache entries change.
+    VICTORY_WAVE_PAIRED_FOR     = '55679a0547649d0b,7c9a6a83826cdfac,21f7ad7863620328,89d08e561897d4e5,17af15c4015cb4b6,fdd56d97a806bcca,42f717f1b4d18e94,1c4b3c0547e3e6fa'
+    VICTORY_SHADER_SAVE_NAMES   = 'DistantWindow,DistantLight,Tree,Foliage,Grass,Plant,Imposter,BatchCull'
     # the frame statistics line (fps, ms/frame) and the memory lines in the
     # log (VICTORY_BLOBS_LOG=1 adds the shaders that do not translate and
     # what the pipeline methods 0x1c8 and 0x218 are given, as base64)
@@ -297,7 +311,7 @@ if ($Turbo -and !$Safe) {
     # stood on glass indoors; among them are the temporal resolves, the
     # screen-space rays and the depth mip scans, and this paired form is
     # edsuuu/VI-BR-PORT's, not mandy's.)
-    $settings['VICTORY_WAVE_PAIRED_FOR'] = '5dc3b25986622949,6f225b641c5b0708'
+    $settings['VICTORY_WAVE_PAIRED_FOR'] = $settings['VICTORY_WAVE_PAIRED_FOR'] + ',5dc3b25986622949,6f225b641c5b0708'
     # The distant windows' lights left out (VS/PS_DistantWindowEmissives and
     # ...Deferred): their two indirect draws took 25-265 ms of the card a
     # frame where the city is in view (37-65 on average; runs of 30 Nov and

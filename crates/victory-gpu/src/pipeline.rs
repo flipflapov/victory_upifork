@@ -205,10 +205,15 @@ impl Shader {
     pub(crate) fn translated(&self) -> Option<&Translated> {
         self.translated
             .get_or_init(|| {
+                // (what a translation on this thread before left)
+                let _ = victory_shader::emit::take_last_form();
                 let done = {
                     let _translation = crate::timeline::span("pipeline: translate a shader");
                     translate(&self.container, self.masked)
                 };
+                // The form a console wave64 program took on 32-lane host waves when it was not
+                // the first tried; "-": the first, or the translation came from the cache.
+                let form = victory_shader::emit::take_last_form();
                 // `VICTORY_SHADER_SAVE=<dir>`: each shader as the title gave it (`.cdxil`) and as
                 // translated (`.dxil`), by the hash crash reports name it with
                 // (`VICTORY_SHADER_SAVE_ONLY=<hash>,...`: those shaders alone)
@@ -258,6 +263,7 @@ impl Shader {
                         name,
                         user_data = t.host.user_data.len(),
                         samplers = t.host.samplers.len(),
+                        wave_form = %form.as_deref().unwrap_or("-"),
                         "shader translated"
                     ),
                     Err(e) => {
