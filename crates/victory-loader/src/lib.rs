@@ -26,7 +26,13 @@ mod console_insn;
 mod crash;
 #[cfg(windows)]
 pub mod descriptor_sites;
+/// Byte-checked RAGE 9 engine quality settings (ToLIManl/VIctory-Hydra,
+/// GPL-3.0): LOD scale, small-object cull, shadows, volumetrics, trees.
+pub mod engine;
 pub mod frame_rate;
+/// The byte-checked, all-or-nothing code patching [`engine`] uses
+/// (ToLIManl/VIctory-Hydra).
+pub mod patch;
 pub mod prepare;
 pub(crate) mod publish;
 pub mod resolution;

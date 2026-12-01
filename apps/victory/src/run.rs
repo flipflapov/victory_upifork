@@ -232,6 +232,11 @@ pub fn run(
         let size = image.info().size_of_image as usize;
         // SAFETY: the image stays mapped and nothing of it has run yet.
         unsafe { victory_loader::resolution::apply_asked(image.base(), size) };
+        // The game's own quality settings, byte-checked against this build
+        // (VICTORY_LOD_SCALE, VICTORY_SMALL_CULL, VICTORY_LOW_SHADOWS, ...;
+        // each off unless named; ToLIManl/VIctory-Hydra's engine knobs).
+        // SAFETY: as above.
+        unsafe { victory_loader::engine::apply_asked(image.base(), size) };
     }
     if !execute {
         println!("not executing (pass --execute to start the title)");
