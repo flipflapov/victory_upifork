@@ -339,6 +339,123 @@ pub fn asked_shadow_cascades() -> Option<u32> {
     val
 }
 
+/// `VICTORY_SUN_SHADOWS=0`: the sun's shadows off, in twelve places of the
+/// game's code, all or none (bymsec/victory-rx580's `run_rx580.ps1`, its
+/// default: cascades 0 where the count is kept and where the shadow pass
+/// loops over it, the distances 0, the map 512 px, grass, alpha-tinted and
+/// particle shadows off). Each cascade draws the scene's casters again: with
+/// none, those draws go. The places overlap [`SHADOW_RES`],
+/// [`SHADOW_GRASS_CALL`], [`SHADOW_ALPHA_PARTICLE`], [`SHADOW_DIST_EXT`] and
+/// [`SHADOW_DIST_CASCADES`]: patched first, those knobs then find other bytes
+/// and are left out.
+pub fn asked_sun_shadows_off() -> bool {
+    std::env::var("VICTORY_SUN_SHADOWS")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+/// active shadow cascade count: 0 (stock 4) (`+0x5705b63`).
+pub const SUN_OFF_0: Site = Site {
+    at: 0x5705b63,
+    what: "sun shadows off: active shadow cascade count: 0 (stock 4)",
+    bytes: &[0xc7, 0x05, 0xcb, 0x72, 0xdd, 0x02, 0x04, 0x00, 0x00, 0x00],
+};
+
+/// cascade count the shadow pass loops over: 0 (`+0x97dc50`).
+pub const SUN_OFF_1: Site = Site {
+    at: 0x97dc50,
+    what: "sun shadows off: cascade count the shadow pass loops over: 0",
+    bytes: &[0xb9, 0x04, 0x00, 0x00, 0x00, 0x83, 0xf8, 0x04],
+};
+
+/// sun shadow distance: 50 (stock 176.55) (`+0xcc146b`).
+pub const SUN_OFF_2: Site = Site {
+    at: 0xcc146b,
+    what: "sun shadows off: sun shadow distance: 50 (stock 176.55)",
+    bytes: &[0xc7, 0x00, 0x3d, 0x8d, 0x30, 0x43],
+};
+
+/// shadow map size: 512, the tier table left out (`+0x1ce8bb7`).
+pub const SUN_OFF_3: Site = Site {
+    at: 0x1ce8bb7,
+    what: "sun shadows off: shadow map size: 512, the tier table left out",
+    bytes: &[0xbe, 0x00, 0x04, 0x00, 0x00, 0x83, 0xfa, 0x03, 0x77, 0x0d],
+};
+
+/// a shadow quality setting: 0 (`+0x5ad0b19`).
+pub const SUN_OFF_4: Site = Site {
+    at: 0x5ad0b19,
+    what: "sun shadows off: a shadow quality setting: 0",
+    bytes: &[0x8b, 0x80, 0x5c, 0x01, 0x00, 0x00],
+};
+
+/// grass shadows: off (`+0x22436f4`).
+pub const SUN_OFF_5: Site = Site {
+    at: 0x22436f4,
+    what: "sun shadows off: grass shadows: off",
+    bytes: &[0x8b, 0x8e, 0x54, 0x01, 0x00, 0x00],
+};
+
+/// alpha-tinted shadows: off (`+0x5ad0a73`).
+pub const SUN_OFF_6: Site = Site {
+    at: 0x5ad0a73,
+    what: "sun shadows off: alpha-tinted shadows: off",
+    bytes: &[0x8a, 0x8e, 0x50, 0x01, 0x00, 0x00],
+};
+
+/// particle shadows: off (`+0x5ad0a87`).
+pub const SUN_OFF_7: Site = Site {
+    at: 0x5ad0a87,
+    what: "sun shadows off: particle shadows: off",
+    bytes: &[0x8a, 0x86, 0x59, 0x01, 0x00, 0x00],
+};
+
+/// 4-cascade shadow distance: 0 (`+0x5ad0a66`).
+pub const SUN_OFF_8: Site = Site {
+    at: 0x5ad0a66,
+    what: "sun shadows off: 4-cascade shadow distance: 0",
+    bytes: &[0xc5, 0xfa, 0x10, 0x86, 0xbc, 0x00, 0x00, 0x00],
+};
+
+/// extended shadow distance: 0 (`+0x5ad09fd`).
+pub const SUN_OFF_9: Site = Site {
+    at: 0x5ad09fd,
+    what: "sun shadows off: extended shadow distance: 0",
+    bytes: &[0xc5, 0xfa, 0x10, 0x86, 0xc4, 0x01, 0x00, 0x00],
+};
+
+/// a shadow setting read: 0 (`+0xcc1a8c`).
+pub const SUN_OFF_10: Site = Site {
+    at: 0xcc1a8c,
+    what: "sun shadows off: a shadow setting read: 0",
+    bytes: &[0x8b, 0x48, 0x68],
+};
+
+/// a shadow tier test: 0 (`+0x2243775`).
+pub const SUN_OFF_11: Site = Site {
+    at: 0x2243775,
+    what: "sun shadows off: a shadow tier test: 0",
+    bytes: &[0x83, 0x7e, 0x68, 0x03, 0x0f, 0x9d, 0xc1],
+};
+
+/// The places and their new bytes ([`asked_sun_shadows_off`]).
+pub fn sun_shadows_off_changes() -> Vec<Change> {
+    vec![
+        Change { site: &SUN_OFF_0, code: vec![0xc7, 0x05, 0xcb, 0x72, 0xdd, 0x02, 0x00, 0x00, 0x00, 0x00] },
+        Change { site: &SUN_OFF_1, code: vec![0xb9, 0x00, 0x00, 0x00, 0x00, 0x83, 0xf8, 0x00] },
+        Change { site: &SUN_OFF_2, code: vec![0xc7, 0x00, 0x00, 0x00, 0x48, 0x42] },
+        Change { site: &SUN_OFF_3, code: vec![0xbe, 0x00, 0x02, 0x00, 0x00, 0x83, 0xfa, 0x03, 0xeb, 0x0d] },
+        Change { site: &SUN_OFF_4, code: vec![0x31, 0xc0, 0x90, 0x90, 0x90, 0x90] },
+        Change { site: &SUN_OFF_5, code: vec![0x31, 0xc9, 0x90, 0x90, 0x90, 0x90] },
+        Change { site: &SUN_OFF_6, code: vec![0x31, 0xc9, 0x90, 0x90, 0x90, 0x90] },
+        Change { site: &SUN_OFF_7, code: vec![0x31, 0xc0, 0x90, 0x90, 0x90, 0x90] },
+        Change { site: &SUN_OFF_8, code: vec![0xc5, 0xf8, 0x57, 0xc0, 0x90, 0x90, 0x90, 0x90] },
+        Change { site: &SUN_OFF_9, code: vec![0xc5, 0xf8, 0x57, 0xc0, 0x90, 0x90, 0x90, 0x90] },
+        Change { site: &SUN_OFF_10, code: vec![0x31, 0xc9, 0x90] },
+        Change { site: &SUN_OFF_11, code: vec![0x31, 0xc9, 0x90, 0x90, 0x90, 0x90, 0x90] },
+    ]
+}
+
 /// Reads `VICTORY_RT_POOL_LOW` (`1`/`on`/`low` = forces native BVH/RT pool tier `0` in `sub_1456F6CC0`).
 pub fn asked_rt_pool_low() -> bool {
     std::env::var("VICTORY_RT_POOL_LOW")
@@ -908,6 +1025,19 @@ fn record_status(env_name: &str, result: Patched) {
 /// code yet.
 #[cfg(windows)]
 pub unsafe fn apply_asked(base: usize, size: usize) {
+    // First: its places overlap the shadow knobs below.
+    if asked_sun_shadows_off() {
+        let changes = sun_shadows_off_changes();
+        // SAFETY: the caller's promise.
+        let done = unsafe { crate::patch::apply_set(base, size, &changes) };
+        record_status("VICTORY_ENGINE_STATUS_SUN_SHADOWS", done);
+        match done {
+            Patched::Done => tracing::info!(sites = changes.len(), "engine: sun shadows off"),
+            Patched::Differs => tracing::warn!("engine: sun shadows not turned off (bytes differ; another build?)"),
+            Patched::Failed(why) => tracing::warn!(why, "engine: sun shadows not turned off"),
+        }
+        println!("engine         sun shadows off ({} places) from title+{:#x}: {done:?}", changes.len(), SUN_OFF_0.at);
+    }
     if let Some(preset) = asked_low_shadows() {
         let changes = [Change {
             site: &SHADOW_RES,
@@ -1178,6 +1308,21 @@ pub unsafe fn apply_asked(base: usize, size: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every sun-shadow change fits the bytes its place compares, and no
+    /// two places overlap.
+    #[test]
+    fn sun_shadow_changes_fit_and_do_not_overlap() {
+        let changes = sun_shadows_off_changes();
+        assert_eq!(changes.len(), 12);
+        for c in &changes {
+            assert!(c.code.len() <= c.site.bytes.len(), "{}", c.site.what);
+            assert_ne!(c.code.as_slice(), c.site.bytes, "{}", c.site.what);
+        }
+        let mut spans: Vec<(usize, usize)> = changes.iter().map(|c| (c.site.at, c.site.at + c.site.bytes.len())).collect();
+        spans.sort();
+        assert!(spans.windows(2).all(|w| w[0].1 <= w[1].0));
+    }
 
     fn rip_target(site: &Site, disp_end: usize) -> usize {
         let disp = i32::from_le_bytes(site.bytes[disp_end - 4..disp_end].try_into().unwrap());

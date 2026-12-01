@@ -343,6 +343,15 @@ if ($Turbo -and !$Safe) {
     # pity (bymsec/victory-rx580 bfe525a, i5-9600K: frozen log lines 22 of 32
     # before, none of 300 after; here an i5-10400F, six cores).
     $settings['VICTORY_TITLE_HIGHEST'] = '-1'
+    # The sun's shadows off (bymsec/victory-rx580's default, twelve places of
+    # the game's code, byte-checked): each of the four cascades drew the
+    # casters again, ~9,500-10,500 draws a frame by the house in run
+    # 2026-12-01 23:50 with the LOD knobs on; the picture is flatter. The
+    # shadow knobs above would patch the same places: they are left out.
+    $settings['VICTORY_SUN_SHADOWS'] = '0'
+    foreach ($k in 'VICTORY_LOW_SHADOWS', 'VICTORY_GRASS_SHADOWS', 'VICTORY_SHADOW_EXTRAS') {
+        $settings.Remove($k)
+    }
     # The water's two tiled light programs (CS_TransmissionVolumetrics_Tiled
     # 5dc3b25986622949 and _LocalLights 6f225b641c5b0708) in the paired form,
     # wave-wide otherwise, with group barriers in six branches: one dispatch
