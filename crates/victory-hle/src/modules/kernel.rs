@@ -425,11 +425,34 @@ fn title_priority(asked: i32) -> i32 {
     }
 }
 
-/// [`title_priority`].
+/// A title thread that asks for "highest" gets `most` instead.
+fn highest_at(asked: i32, most: i32) -> i32 {
+    const HIGHEST: i32 = 2;
+    if asked == HIGHEST { most } else { asked }
+}
+
+/// `VICTORY_TITLE_HIGHEST=<-2..1>`: the priority the title's "highest"
+/// threads run at (as the title sets them without it). Six or seven of its
+/// job threads are, and they keep polling for jobs: on a processor with six
+/// cores they hold all of them, and the thread that submits (above normal)
+/// and the relay's and list threads (normal), which the frame waits for,
+/// run when the host's scheduler takes pity, every four seconds or so
+/// (bymsec/victory-rx580 bfe525a, i5-9600K: 22 frozen log lines of 32 in
+/// four minutes, none of 300 and of 319 with them at -1).
+fn title_highest() -> Option<i32> {
+    static MOST: std::sync::OnceLock<Option<i32>> = std::sync::OnceLock::new();
+    *MOST.get_or_init(|| {
+        let most = std::env::var("VICTORY_TITLE_HIGHEST").ok()?.trim().parse::<i32>().ok()?;
+        (-2..=1).contains(&most).then_some(most)
+    })
+}
+
+/// [`title_priority`], and [`title_highest`].
 pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32 {
     static AS_SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let as_set = *AS_SET.get_or_init(|| std::env::var_os("VICTORY_TITLE_PRIORITIES").is_some_and(|v| v == "0"));
     let priority = if as_set { priority } else { title_priority(priority) };
+    let priority = title_highest().map_or(priority, |most| highest_at(priority, most));
     // SAFETY: the title passes a thread handle.
     unsafe { windows_sys::Win32::System::Threading::SetThreadPriority(thread, priority) }
 }
