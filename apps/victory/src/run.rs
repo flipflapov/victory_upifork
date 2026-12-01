@@ -61,7 +61,8 @@ pub fn run(
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let prepared = victory_loader::prepare(&original)?;
     let hash = prepared.original_hash.to_hex();
-    match victory_game::identify(&hash) {
+    let build = victory_game::identify(&hash);
+    match build {
         Some(build) => println!("build          {} ({hash})", build.label),
         None => println!("build          unknown ({hash})"),
     }
@@ -173,6 +174,12 @@ pub fn run(
     let exe_name = exe.file_name().unwrap_or_default().to_string_lossy();
     show(&exe_name, image.bind_imports(&with_dlls, policy)?);
     if execute {
+        if let Some(bindings) = victory_hle::modules::gameinput::init_bindings() {
+            println!("bindings       {}", bindings.display());
+        }
+        setup_button_prompts(&image, build);
+    }
+    if execute {
         let size = image.info().size_of_image as usize;
         // SAFETY: the image stays mapped, and nothing of it has run yet.
         unsafe { victory_loader::write_sites::apply_asked(&image_name, image.base(), size) };
@@ -246,9 +253,6 @@ pub fn run(
     victory_loader::set_before_thread_shutdown(victory_hle::known_pipelines::flush);
     victory_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     victory_hle::runtime::use_console_timers();
-    if let Some(bindings) = victory_hle::modules::gameinput::init_bindings() {
-        println!("bindings       {}", bindings.display());
-    }
     #[cfg(feature = "diagnostics")]
     diagnostics(&image, &cfg);
     let late = LateDlls {
@@ -270,6 +274,68 @@ pub fn run(
     victory_hle::known_pipelines::flush();
     println!("title exited with {code}");
     Ok(())
+}
+
+/// Installs the GFx button-prompt hook according to `VICTORY_CONTROLS` (`auto|pad|keyboard`)
+/// and optional `VICTORY_PROMPTS` (`keys|gamepad`).
+///
+/// - `pad` (or `VICTORY_PROMPTS=gamepad`): hook is not placed; Xbox pictures stay untouched.
+/// - `keyboard` (or `VICTORY_PROMPTS=keys`): hook always serves keyboard key caps.
+/// - `auto` (default): hook is placed with a live check against the most recently used input
+///   device (keyboard when no XInput pad is connected, Xbox when a pad is active).
+///
+/// When `bindings.ini` is active, its bound keys (`LMB`, `RMB`, `F`, `Shift`, etc.) are fed
+/// to `victory_game::prompts::use_bound_keys` so key caps match the active PC layout.
+#[cfg(windows)]
+fn setup_button_prompts(
+    image: &victory_loader::LoadedImage,
+    build: Option<&victory_game::KnownBuild>,
+) {
+    use victory_hle::modules::gameinput::{self, Controls};
+
+    let explicit_override = std::env::var("VICTORY_PROMPTS")
+        .ok()
+        .map(|v| v.trim().to_ascii_lowercase());
+    let force_gamepad = matches!(
+        explicit_override.as_deref(),
+        Some("gamepad" | "pad" | "xbox" | "0")
+    );
+    let force_keys = matches!(
+        explicit_override.as_deref(),
+        Some("keys" | "keyboard" | "1")
+    );
+
+    if force_gamepad || (!force_keys && gameinput::controls() == Controls::Pad) {
+        println!("prompts        gamepad pictures (VICTORY_CONTROLS=pad / VICTORY_PROMPTS=gamepad)");
+        return;
+    }
+
+    let Some(build) = build else {
+        println!("prompts        gamepad pictures: keyboard prompts require a known build");
+        return;
+    };
+
+    if let Some(keys) = gameinput::prompt_keys() {
+        victory_game::prompts::use_bound_keys(keys);
+        println!("prompts        bound keys loaded from bindings.ini");
+    }
+
+    victory_game::prompts::hook::set_enabled_check(gameinput::should_show_key_prompts);
+
+    // SAFETY: the original executable's BLAKE3 matched this build; the mapped image is bound
+    // and no title thread is running yet.
+    match unsafe { victory_game::prompts::hook::install(image, build.key_prompts) } {
+        Ok(()) => {
+            let mode = match (force_keys, gameinput::controls()) {
+                (true, _) => "keyboard (forced via VICTORY_PROMPTS)",
+                (false, Controls::Keyboard) => "keyboard (VICTORY_CONTROLS=keyboard)",
+                (false, Controls::Auto) => "auto (follows active input: keyboard / XInput pad)",
+                (false, Controls::Pad) => "pad",
+            };
+            println!("prompts        hook placed ({mode})");
+        }
+        Err(refused) => println!("prompts        gamepad pictures: {refused}"),
+    }
 }
 
 /// The debugging aids (README): scheduled stack dumps, watched values and
