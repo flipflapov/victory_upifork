@@ -155,7 +155,7 @@ $settings = [ordered]@{
     # it with its folded form). The grass pass translates in the first form
     # and is not named. Only these programs' cache entries change.
     VICTORY_WAVE_PAIRED_FOR     = '55679a0547649d0b,7c9a6a83826cdfac,21f7ad7863620328,89d08e561897d4e5,17af15c4015cb4b6,fdd56d97a806bcca,42f717f1b4d18e94,1c4b3c0547e3e6fa'
-    VICTORY_SHADER_SAVE_NAMES   = 'DistantWindow,DistantLight,Tree,Foliage,Grass,Plant,Imposter,BatchCull'
+    VICTORY_SHADER_SAVE_NAMES   = 'DistantWindow,DistantLight,Tree,Foliage,Grass,Plant,Imposter,BatchCull,DepthPyramid,Visibility,PackInstances,LodBlend,DrawBatch,BatchReadback,CullMask,CulledMeshlet,AllocBatch,InstanceRotation'
     # the frame statistics line (fps, ms/frame) and the memory lines in the
     # log (VICTORY_BLOBS_LOG=1 adds the shaders that do not translate and
     # what the pipeline methods 0x1c8 and 0x218 are given, as base64)
@@ -181,7 +181,15 @@ if ($Turbo -and !$Safe) {
     # measured its copy in the card's memory faster on NVIDIA (23.0 -> 25.4
     # and 23.8 -> 27.7 fps). The faces it brought here are now every ray a
     # miss's (VICTORY_RT_MISS) and the bake's programs known by name.
-    $settings['VICTORY_PORT_DESCRIPTORS'] = '1'
+    # Not port 2 (VICTORY_PORT_DESCRIPTORS=1) since 1 Dec: six patched stores
+    # of the title's tell it of the descriptor records written, but the
+    # title writes others from at least four more places of its own and two
+    # outside it, which only its fallback finds, 16 pages a frame: some 80
+    # records a frame showed an earlier view until then (run 2026-12-01
+    # 14:42, 6,856 such lines; objects with wrong textures or none). With it
+    # the heaps' records took 6.7-25 ms a frame; without it, in the safe
+    # mode's run of the same day, every changed page (~45 a frame) was read
+    # in 3.1-3.5 ms.
     $settings['VICTORY_PORT_GUARD'] = '1'
     # buffer copies in the card's memory, not the PC's 16 GB (they stop
     # going there while less than a fifth of the card's budget is free)
