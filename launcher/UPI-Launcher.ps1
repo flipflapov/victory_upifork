@@ -165,6 +165,11 @@ if ($Safe) {
     foreach ($k in 'VICTORY_THIN', 'VICTORY_JOIN_PARTS', 'VICTORY_UPLOAD_AHEAD') {
         $settings.Remove($k)
     }
+    # The safe mode keeps each host list's own command allocator and leaves
+    # freed physical pages as they were (both new on 1 Dec, after
+    # bymsec/victory-rx580), to tell a fault of theirs from another.
+    $settings['VICTORY_ALLOCATOR_POOL'] = '0'
+    $settings['VICTORY_FREE_RESET'] = '0'
 }
 if ($Turbo -and !$Safe) {
     # avatarmanz/VIctory-7900XTX renderer ports (byte-checked against this
@@ -299,8 +304,17 @@ if ($Turbo -and !$Safe) {
     $settings['VICTORY_SMALL_BUFFER_POOL'] = '1'
     # A thread remembers which window of title memory outside buffers an
     # address was found in while neither table changed (ProjectLeonida/mandy,
-    # after gmanka/victory: about 14 ms a frame on a discrete card).
+    # after gmanka/victory: about 14 ms a frame on a discrete card). (Not
+    # bymsec/victory-rx580's 512 KiB windows with tails, 3.04 -> 1.86 GB of
+    # windows there: here the finer grid made 2,000-3,000 windows of 628 and
+    # 4.5-5 GB of copies of 2.6-3.2, run 2026-11-26 22:58, see above.)
     $settings['VICTORY_QUICK_FIND_WINDOWS'] = '1'
+    # The title's six or seven "highest" job threads below normal: they poll
+    # for jobs and took every core of a six-core CPU, and the submitting,
+    # relay and list threads the frame waits for ran when the scheduler took
+    # pity (bymsec/victory-rx580 bfe525a, i5-9600K: frozen log lines 22 of 32
+    # before, none of 300 after; here an i5-10400F, six cores).
+    $settings['VICTORY_TITLE_HIGHEST'] = '-1'
     # The water's two tiled light programs (CS_TransmissionVolumetrics_Tiled
     # 5dc3b25986622949 and _LocalLights 6f225b641c5b0708) in the paired form,
     # wave-wide otherwise, with group barriers in six branches: one dispatch

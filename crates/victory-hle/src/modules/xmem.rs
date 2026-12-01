@@ -19,7 +19,7 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::System::Memory::{
     CreateFileMappingW, MEM_ADDRESS_REQUIREMENTS, MEM_COMMIT, MEM_EXTENDED_PARAMETER,
     MEM_PRESERVE_PLACEHOLDER, MEM_RELEASE, MEM_REPLACE_PLACEHOLDER, MEM_RESERVE,
-    MEM_RESERVE_PLACEHOLDER, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile3,
+    MEM_RESERVE_PLACEHOLDER, MEM_RESET, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile3,
     MemExtendedParameterAddressRequirements, PAGE_NOACCESS, PAGE_READWRITE, SEC_COMMIT,
     SEC_RESERVE, UnmapViewOfFile2, VirtualAlloc, VirtualAlloc2, VirtualFree, VirtualQueryEx,
 };
@@ -871,8 +871,36 @@ pub extern "system" fn XMemFreePhysicalPages(n: usize, pages: *const usize) -> B
     // Dropped without the lock: the last page of a section unmaps its window.
     let gone: Vec<Slice> = numbers.iter().filter_map(|number| table.pages.remove(number)).collect();
     drop(table);
+    // Windows may drop the freed pages' bytes at once instead of writing them
+    // to the page file when memory is short (RAZDA4A-XEN 7e9c3b90, by way of
+    // vix0e0e/VIctory-LITE e66dcc25 and bymsec/victory-rx580 9061cbc): only
+    // pages no view shows any more and that were committed.
+    // `VICTORY_FREE_RESET=0` leaves them as before.
+    if !gone.is_empty() && !on_wine() && free_reset() {
+        let shown = SHOWN.read().unwrap_or_else(|e| e.into_inner());
+        for slice in &gone {
+            if let Some(&base) = slice.section.window.get()
+                && base != 0
+                && shown.at(slice).is_empty()
+                && (slice.section.committed[slice.index / 64].load(Ordering::Acquire) >> (slice.index % 64) & 1) != 0
+            {
+                // SAFETY: the page left `table.pages` and no view shows it;
+                // MEM_RESET only tells Windows its bytes are not needed.
+                unsafe {
+                    VirtualAlloc((base + slice.index * PAGE) as *const c_void, PAGE, MEM_RESET, PAGE_READWRITE);
+                }
+            }
+        }
+    }
     drop(gone);
     1
+}
+
+/// Whether freed physical pages are given back with `MEM_RESET` (on unless
+/// `VICTORY_FREE_RESET=0`).
+fn free_reset() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_FREE_RESET").is_none_or(|v| v != "0"))
 }
 
 /// A view of our own on consecutive slices of one section, committed and

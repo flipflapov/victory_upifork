@@ -321,7 +321,13 @@ fn fresh_list() -> Option<crate::host::HostList> {
         taken
     };
     match idle {
-        Some(Idle(list, _)) => Some(list),
+        Some(Idle(list, _)) => {
+            // A parked one (`HostList::park`) takes an allocator now.
+            if list.parked() {
+                list.reset();
+            }
+            Some(list)
+        }
         None => crate::host::host().and_then(|h| h.new_list().ok()),
     }
 }
@@ -343,8 +349,11 @@ pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
             continue;
         }
         // As the title's reset does: what the list kept for its commands
-        // goes, its allocators stay.
-        host.reset();
+        // goes; with the allocator pool its allocators go back too and it
+        // is reset when taken ([`fresh_list`]), else they stay.
+        if !host.park() {
+            host.reset();
+        }
         let bytes = host.scratch_kept();
         let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
         if idle.lists.len() < idle_most() && idle.bytes + bytes <= IDLE_BYTES {
