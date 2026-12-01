@@ -174,7 +174,15 @@ $settings = [ordered]@{
     VICTORY_GRASS_SHADOWS       = '0'
     VICTORY_SHADOW_EXTRAS       = '0'
     VICTORY_TESS_LOW            = '1'
-    VICTORY_WAVE_PAIRED_FOR     = '55679a0547649d0b,7c9a6a83826cdfac,21f7ad7863620328,89d08e561897d4e5,17af15c4015cb4b6,fdd56d97a806bcca,42f717f1b4d18e94,1c4b3c0547e3e6fa'
+    # The paired form's programs (the culling passes, above): from the
+    # containers of run 2026-12-02 00:06 (offline, 66 programs of the
+    # visibility chain) the four tree passes and the props' pass took local
+    # waves; CS_Visibility (369cbe906ea72764) the wave-wide branches, the
+    # form VIctory-NVIDIA 05d1c5641 still saw foliage flicker in, and
+    # CS_DrawBatch (f8f50ab85e7b10bb) the form without skips: both translate
+    # paired and are named. The simple and SLOD passes, the grass pass and the
+    # depth pyramid translate in the first form and are not.
+    VICTORY_WAVE_PAIRED_FOR     = '55679a0547649d0b,7c9a6a83826cdfac,21f7ad7863620328,89d08e561897d4e5,17af15c4015cb4b6,fdd56d97a806bcca,369cbe906ea72764,f8f50ab85e7b10bb'
     VICTORY_SHADER_SAVE_NAMES   = 'DistantWindow,DistantLight,Tree,Foliage,Grass,Plant,Imposter,BatchCull,DepthPyramid,Visibility,PackInstances,LodBlend,DrawBatch,BatchReadback,CullMask,CulledMeshlet,AllocBatch,InstanceRotation'
     # the frame statistics line (fps, ms/frame) and the memory lines in the
     # log (VICTORY_BLOBS_LOG=1 adds the shaders that do not translate and
